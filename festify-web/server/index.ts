@@ -20,7 +20,7 @@ const server = http.createServer(app);
 // Initialize Socket.IO server
 initSocketServer(server);
 
-app.use(cors());
+app.use(cors({ origin: true, credentials: true }));
 app.use(express.json());
 app.use('/api', apiLimiter);
 
@@ -32,6 +32,7 @@ app.use('/api/assistant', assistantRoutes);
 app.use('/api', densityRoutes);
 
 
-server.listen(PORT, () => {
-  console.log(`🚀 Festify Real-Time API Server running on http://localhost:${PORT}`);
+server.listen(Number(PORT), "0.0.0.0", () => {
+  console.log(`🚀 Festify Real-Time API Server running on port ${PORT}`);
 });
+

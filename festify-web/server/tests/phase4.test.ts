@@ -55,9 +55,7 @@ let qrToken = '';
 
 async function setup() {
   console.log('\n🔧 Setting up Phase 4 test data...');
-  await prisma.user.deleteMany({
-    where: { username: { in: ['ph4_admin', 'ph4_other', 'ph4_student'] } },
-  });
+  await teardown();
 
   const hashed = await bcrypt.hash('password123', 10);
 

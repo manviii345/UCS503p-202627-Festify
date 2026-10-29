@@ -5,6 +5,8 @@ import { VitePWA } from 'vite-plugin-pwa';
 export default defineConfig({
   server: {
     host: true,
+
+    allowedHosts: ['walnut-stingy-ragweed.ngrok-free.dev'],
     proxy: {
       '/api': 'http://localhost:3000'
     }

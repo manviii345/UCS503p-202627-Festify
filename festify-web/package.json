@@ -12,6 +12,8 @@
     "test": "npx tsx server/tests/runner.ts",
     "test:auth": "npx tsx server/tests/auth.test.ts",
     "test:venue": "npx tsx server/tests/venue.test.ts",
+    "test:geo": "npx tsx server/tests/geo.test.ts",
+    "test:gps": "npx tsx server/tests/gps-venue.test.ts",
     "test:registration": "npx tsx server/tests/registration.test.ts",
     "test:events": "npx tsx server/tests/events.test.ts",
     "rehash": "npx tsx prisma/rehash.ts",

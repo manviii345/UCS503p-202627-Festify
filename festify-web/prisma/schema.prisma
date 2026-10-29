@@ -30,8 +30,17 @@ model Fest {
   owner           User            @relation("FestOwner", fields: [ownerId], references: [id], onDelete: Cascade)
   events          Event[]
   venueZones      VenueZone[]
+  calibration     VenueCalibration?
   notifications   Notification[]
   createdAt       DateTime        @default(now())
+}
+
+model VenueCalibration {
+  id            Int      @id @default(autoincrement())
+  festId        Int      @unique
+  fest          Fest     @relation(fields: [festId], references: [id], onDelete: Cascade)
+  controlPoints String   // Json/String: min 3 pairs: [{lat, lng, x, y}]
+  createdAt     DateTime @default(now())
 }
 
 model Event {
