@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import { io as ClientIO } from 'socket.io-client';
 import { motion, AnimatePresence } from 'framer-motion';
 import GateScannerCanvas from '../three/GateScannerCanvas';
 import confetti from 'canvas-confetti';
@@ -46,6 +47,22 @@ interface AdminStats {
   recentRegistrations: RegistrationItem[];
 }
 
+interface CrowdZoneItem {
+  zoneId: number;
+  name: string;
+  count: number;
+  capacity: number;
+  percentFull: number;
+  level: 'low' | 'medium' | 'high';
+}
+
+interface CrowdTelemetryData {
+  festId: number;
+  total: number;
+  outsideVenue: number;
+  zones: CrowdZoneItem[];
+}
+
 export default function AdminDashboardView({ onBackToLanding }: { onBackToLanding: () => void }) {
   const adminFestId = (() => {
     try {
@@ -74,6 +91,75 @@ export default function AdminDashboardView({ onBackToLanding }: { onBackToLandin
   const [aiDrafting, setAiDrafting] = useState(false);
 
   const [showCreateEventModal, setShowCreateEventModal] = useState(false);
+  const [crowdTelemetry, setCrowdTelemetry] = useState<CrowdTelemetryData | null>(null);
+  const [isSimulatingCrowd, setIsSimulatingCrowd] = useState(false);
+  const [crowdFeedback, setCrowdFeedback] = useState<string | null>(null);
+
+  const fetchCrowdTelemetry = useCallback(async () => {
+    const token = localStorage.getItem('festify_token');
+    if (!token) return;
+    try {
+      const res = await fetch(`/api/fests/${adminFestId}/crowd`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setCrowdTelemetry(data);
+      }
+    } catch {}
+  }, [adminFestId]);
+
+  useEffect(() => {
+    fetchCrowdTelemetry();
+    const interval = setInterval(fetchCrowdTelemetry, 5000);
+    return () => clearInterval(interval);
+  }, [fetchCrowdTelemetry]);
+
+  // Socket.IO real-time updates for crowd presence
+  useEffect(() => {
+    const token = localStorage.getItem('festify_token');
+    if (!token) return;
+    try {
+      const socket = ClientIO({
+        auth: { token },
+        transports: ['websocket', 'polling'],
+        reconnection: true,
+      });
+      socket.emit('join_fest', { festId: adminFestId });
+      socket.on('crowd_update', () => fetchCrowdTelemetry());
+      socket.on('density_update', () => fetchCrowdTelemetry());
+      return () => {
+        socket.disconnect();
+      };
+    } catch {}
+  }, [adminFestId, fetchCrowdTelemetry]);
+
+  const handleSimulateStudents = async (count = 25) => {
+    setIsSimulatingCrowd(true);
+    setCrowdFeedback(null);
+    const token = localStorage.getItem('festify_token');
+    if (!token) return;
+    try {
+      const res = await fetch(`/api/fests/${adminFestId}/crowd/simulate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ count }),
+      });
+      if (res.ok) {
+        setCrowdFeedback(`Simulated ${count} students across zones! (Auto-expires in 60s)`);
+        await fetchCrowdTelemetry();
+        setTimeout(() => setCrowdFeedback(null), 4500);
+      }
+    } catch (err) {
+      console.error('Failed to simulate crowd:', err);
+    } finally {
+      setIsSimulatingCrowd(false);
+    }
+  };
+
   const [stats, setStats] = useState<AdminStats>({
     totalRegistrations: 0,
     totalCheckedIn: 0,
@@ -448,6 +534,127 @@ export default function AdminDashboardView({ onBackToLanding }: { onBackToLandin
                   <div className="text-4xl font-black text-[#1A1A1A]">{stats.overallFillRate}%</div>
                   <div className="text-xs text-[#1A1A1A]/70 font-semibold mt-1">Overall Event Fill Rate</div>
                 </div>
+              </div>
+            </div>
+
+            {/* Live Real-Time GPS Crowd Telemetry Widget */}
+            <div className="dashboard-card p-6 shadow-[4px_4px_0px_#1A1A1A] bg-[#FDFBF7]">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-5 pb-4 border-b border-[#1A1A1A]/10">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
+                    <span className="text-xs font-mono text-[#F06E38] font-bold uppercase tracking-wider">
+                      Real-Time Crowd Telemetry
+                    </span>
+                  </div>
+                  <h3 className="text-xl font-bold text-[#1A1A1A]">Live GPS Presence & Zone Occupancy</h3>
+                  <p className="text-xs text-[#1A1A1A]/60 mt-0.5">
+                    Anonymous 60-second ephemeral window · No movement history stored
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => handleSimulateStudents(25)}
+                    disabled={isSimulatingCrowd}
+                    className="px-3.5 py-2 bg-[#F4C430] hover:bg-[#E5B520] text-[#1A1A1A] font-bold text-xs rounded-xl border border-[#1A1A1A] shadow-[2px_2px_0px_#1A1A1A] transition-all flex items-center gap-1.5 disabled:opacity-50"
+                    title="Simulate 25 students spread across zones (auto-expires in 60s)"
+                  >
+                    👥 {isSimulatingCrowd ? 'Simulating...' : 'Simulate 25 Students'}
+                  </button>
+                  <button
+                    onClick={() => setActiveSidebarTab('venue')}
+                    className="px-3.5 py-2 bg-[#1E1E1E] hover:bg-[#333333] text-white font-bold text-xs rounded-xl border border-[#1A1A1A] shadow-[2px_2px_0px_#1A1A1A] transition-all flex items-center gap-1.5"
+                  >
+                    🗺️ Open Live Map
+                  </button>
+                </div>
+              </div>
+
+              {crowdFeedback && (
+                <div className="p-3 mb-4 rounded-xl bg-emerald-100 border border-emerald-400 text-emerald-900 font-bold text-xs flex items-center gap-2">
+                  <span>✅</span>
+                  <span>{crowdFeedback}</span>
+                </div>
+              )}
+
+              {/* Summary metrics strip */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+                <div className="p-4 rounded-xl bg-white border border-[#1A1A1A] shadow-sm">
+                  <div className="text-[10px] font-mono font-bold text-[#1A1A1A]/60 uppercase">Total On Campus</div>
+                  <div className="text-3xl font-black text-[#1A1A1A] mt-1">
+                    {crowdTelemetry?.total ?? 0}
+                    <span className="text-xs font-normal text-[#1A1A1A]/50 ml-1.5">active phones</span>
+                  </div>
+                </div>
+                <div className="p-4 rounded-xl bg-white border border-[#1A1A1A] shadow-sm">
+                  <div className="text-[10px] font-mono font-bold text-[#1A1A1A]/60 uppercase">Inside Polygons</div>
+                  <div className="text-3xl font-black text-emerald-600 mt-1">
+                    {Math.max(0, (crowdTelemetry?.total ?? 0) - (crowdTelemetry?.outsideVenue ?? 0))}
+                    <span className="text-xs font-normal text-[#1A1A1A]/50 ml-1.5">in stages/zones</span>
+                  </div>
+                </div>
+                <div className="p-4 rounded-xl bg-white border border-[#1A1A1A] shadow-sm">
+                  <div className="text-[10px] font-mono font-bold text-[#1A1A1A]/60 uppercase">Outside Venue</div>
+                  <div className="text-3xl font-black text-amber-600 mt-1">
+                    {crowdTelemetry?.outsideVenue ?? 0}
+                    <span className="text-xs font-normal text-[#1A1A1A]/50 ml-1.5">approaching / perimeter</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Per-Zone List */}
+              <div className="space-y-3">
+                <div className="text-xs font-mono font-bold text-[#1A1A1A]/70 uppercase tracking-wide">
+                  Per-Zone Real-Time Density Breakdown
+                </div>
+                {!crowdTelemetry || crowdTelemetry.zones.length === 0 ? (
+                  <div className="p-6 text-center text-xs font-bold text-[#1A1A1A]/50 border-2 border-dashed border-[#1A1A1A]/10 rounded-xl">
+                    No active crowd data or zones yet. Tap "Simulate 25 Students" to demo real-time density!
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {crowdTelemetry.zones.map((zone) => {
+                      const badgeClass =
+                        zone.level === 'high'
+                          ? 'bg-rose-100 text-rose-800 border-rose-300'
+                          : zone.level === 'medium'
+                          ? 'bg-amber-100 text-amber-800 border-amber-300'
+                          : 'bg-emerald-100 text-emerald-800 border-emerald-300';
+                      const barColor =
+                        zone.level === 'high' ? 'bg-rose-500' : zone.level === 'medium' ? 'bg-amber-500' : 'bg-emerald-500';
+
+                      return (
+                        <div
+                          key={zone.zoneId}
+                          className="p-4 bg-white rounded-xl border border-[#1A1A1A] shadow-sm flex flex-col justify-between"
+                        >
+                          <div className="flex items-start justify-between gap-2 mb-2">
+                            <span className="font-bold text-sm text-[#1A1A1A] truncate">{zone.name}</span>
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase border ${badgeClass}`}>
+                              {zone.level}
+                            </span>
+                          </div>
+                          <div className="flex items-baseline justify-between text-xs mb-2">
+                            <span className="text-xl font-black text-[#1A1A1A]">
+                              {zone.count}{' '}
+                              <span className="text-xs font-normal text-[#1A1A1A]/60">people</span>
+                            </span>
+                            <span className="font-bold text-[#1A1A1A]/70">
+                              {zone.percentFull}% <span className="font-normal text-[#1A1A1A]/50">/ {zone.capacity}</span>
+                            </span>
+                          </div>
+                          <div className="w-full bg-[#1A1A1A]/10 rounded-full h-2 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-500 ${barColor}`}
+                              style={{ width: `${Math.min(zone.percentFull, 100)}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 

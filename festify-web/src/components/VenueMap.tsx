@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { io as ClientIO } from 'socket.io-client';
 import {
   ControlPoint,
   AffineCalibration,
@@ -151,6 +152,199 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
       return false;
     }
   })();
+
+  // Crowd Telemetry & Real-Time Presence State
+  const [shareCrowdLocation, setShareCrowdLocation] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('festify_share_crowd') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const [crowdData, setCrowdData] = useState<{
+    festId: number;
+    total: number;
+    outsideVenue: number;
+    zones: Array<{
+      zoneId: number;
+      name: string;
+      count: number;
+      capacity: number;
+      percentFull: number;
+      level: 'low' | 'medium' | 'high';
+    }>;
+  } | null>(null);
+
+  const [simulatingStudents, setSimulatingStudents] = useState(false);
+  const [simulateToast, setSimulateToast] = useState<string | null>(null);
+
+  const userLocationRef = useRef(userLocation);
+  userLocationRef.current = userLocation;
+
+  // Fetch crowd levels / admin counts
+  const fetchCrowdData = useCallback(async () => {
+    const targetFestId = festId || 1;
+    const token = localStorage.getItem('festify_token');
+    if (isAdmin && token) {
+      try {
+        const res = await fetch(apiUrl(`/api/fests/${targetFestId}/crowd`), {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setCrowdData(data);
+        }
+      } catch {}
+    } else {
+      try {
+        const res = await fetch(apiUrl(`/api/fests/${targetFestId}/crowd/levels`));
+        if (res.ok) {
+          const data = await res.json();
+          if (data.enabled && Array.isArray(data.zones)) {
+            setCrowdData({
+              festId: targetFestId,
+              total: 0,
+              outsideVenue: 0,
+              zones: data.zones.map((z: any) => ({
+                ...z,
+                count: 0,
+                capacity: 0,
+                percentFull: 0,
+              })),
+            });
+          }
+        }
+      } catch {}
+    }
+  }, [festId, isAdmin]);
+
+  // Poll crowd telemetry every 5s
+  useEffect(() => {
+    fetchCrowdData();
+    const interval = setInterval(fetchCrowdData, 5000);
+    return () => clearInterval(interval);
+  }, [fetchCrowdData]);
+
+  // Real-time socket sync
+  useEffect(() => {
+    const token = localStorage.getItem('festify_token');
+    if (!token) return;
+    try {
+      const socket = ClientIO(API_BASE_URL || undefined, {
+        auth: { token },
+        transports: ['websocket', 'polling'],
+        reconnection: true,
+      });
+      socket.emit('join_fest', { festId: festId || 1 });
+      socket.on('crowd_update', () => fetchCrowdData());
+      socket.on('density_update', () => fetchCrowdData());
+      return () => {
+        socket.disconnect();
+      };
+    } catch {}
+  }, [festId, fetchCrowdData]);
+
+  // Send 10s crowd ping using smoothed position
+  const sendCrowdPing = useCallback(async () => {
+    const loc = userLocationRef.current;
+    if (!loc) return;
+    const token = localStorage.getItem('festify_token');
+    if (!token) return;
+
+    const body =
+      loc.lat !== undefined && loc.lng !== undefined
+        ? { lat: loc.lat, lng: loc.lng, accuracy: loc.accuracy }
+        : { x: loc.x, y: loc.y, accuracy: loc.accuracy };
+
+    try {
+      await fetch(apiUrl(`/api/fests/${festId || 1}/crowd/ping`), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+      });
+    } catch (err) {
+      console.error('Crowd ping error:', err);
+    }
+  }, [festId]);
+
+  useEffect(() => {
+    if (!shareCrowdLocation) return;
+    if (!isLocating && !simulateMode && !isWalkingDemo) return;
+
+    sendCrowdPing();
+    const interval = setInterval(sendCrowdPing, 10000);
+    return () => clearInterval(interval);
+  }, [shareCrowdLocation, isLocating, simulateMode, isWalkingDemo, sendCrowdPing]);
+
+  const handleToggleShareCrowd = async (checked: boolean) => {
+    setShareCrowdLocation(checked);
+    try {
+      sessionStorage.setItem('festify_share_crowd', checked ? 'true' : 'false');
+    } catch {}
+
+    if (!checked) {
+      const token = localStorage.getItem('festify_token');
+      if (token) {
+        try {
+          await fetch(apiUrl(`/api/fests/${festId || 1}/crowd/ping`), {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (isAdmin) fetchCrowdData();
+        } catch (err) {
+          console.error('Opt-out error:', err);
+        }
+      }
+    } else {
+      if (isLocating || simulateMode || isWalkingDemo) {
+        sendCrowdPing();
+      }
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (shareCrowdLocation) {
+        const token = localStorage.getItem('festify_token');
+        if (token) {
+          fetch(apiUrl(`/api/fests/${festId || 1}/crowd/ping`), {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${token}` },
+          }).catch(() => {});
+        }
+      }
+    };
+  }, [shareCrowdLocation, festId]);
+
+  const handleSimulateStudents = async (count = 25) => {
+    setSimulatingStudents(true);
+    setSimulateToast(null);
+    const token = localStorage.getItem('festify_token');
+    if (!token) return;
+    try {
+      const res = await fetch(apiUrl(`/api/fests/${festId || 1}/crowd/simulate`), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ count }),
+      });
+      if (res.ok) {
+        setSimulateToast(`Simulated ${count} students across zones! (Expires in 60s)`);
+        await fetchCrowdData();
+        setTimeout(() => setSimulateToast(null), 4000);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setSimulatingStudents(false);
+    }
+  };
 
   // 1. Fetch Venue Zones & Calibration
   const fetchVenueData = useCallback(() => {
@@ -740,8 +934,51 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
           >
             ↺ Reset
           </button>
+
+          {/* Student Location Sharing Toggle */}
+          <label
+            className={`flex items-center gap-2 px-3 py-2 border-2 border-[#1A1A1A] rounded-xl text-xs font-bold transition-all cursor-pointer shadow-[2px_2px_0px_#1A1A1A] ${
+              shareCrowdLocation
+                ? 'bg-emerald-200 text-emerald-950 border-[#1A1A1A]'
+                : 'bg-[#EFE8D8] text-[#1A1A1A] hover:bg-[#F4C430]/30'
+            }`}
+            title="Share your zone anonymously as a count to show crowd levels (10s pings, no history kept)"
+          >
+            <input
+              type="checkbox"
+              checked={shareCrowdLocation}
+              onChange={(e) => handleToggleShareCrowd(e.target.checked)}
+              className="w-4 h-4 accent-[#F06E38] rounded cursor-pointer"
+              id="venue-crowd-share-toggle"
+            />
+            <span>Share my location to show crowd levels</span>
+            {shareCrowdLocation && (
+              <span className="w-2 h-2 rounded-full bg-emerald-600 animate-ping" title="Active 10s telemetry pings" />
+            )}
+          </label>
+
+          {/* Admin Dev Simulate Students Button */}
+          {isAdmin && (
+            <button
+              onClick={() => handleSimulateStudents(25)}
+              disabled={simulatingStudents}
+              className="px-3.5 py-2 font-bold text-xs bg-indigo-100 text-indigo-950 border-2 border-[#1A1A1A] rounded-xl shadow-[2px_2px_0px_#1A1A1A] hover:bg-indigo-200 transition-colors flex items-center gap-1.5 disabled:opacity-50"
+              title="Admin Demo: Spread 25 fake attendees across zones (auto-expires in 60s)"
+              id="venue-simulate-crowd-btn"
+            >
+              👥 {simulatingStudents ? 'Simulating...' : 'Simulate 25 Students'}
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Simulate Feedback Toast */}
+      {simulateToast && (
+        <div className="bg-emerald-100 border-2 border-[#1A1A1A] text-emerald-900 px-3.5 py-2 rounded-xl text-xs font-bold shadow-[2px_2px_0px_#1A1A1A] flex items-center gap-2">
+          <span>👥</span>
+          <span>{simulateToast}</span>
+        </div>
+      )}
 
       {/* Geolocation Feedback Alert */}
       {geoError && (
@@ -985,17 +1222,27 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
                     const isUserInThisZone = currentLocationInfo?.zone?.id === z.id;
                     const [cx, cy] = centroid(z.coordinates as number[][]);
 
+                    const zoneCrowd = crowdData?.zones?.find((cz) => cz.zoneId === z.id);
+                    const crowdColor = zoneCrowd
+                      ? zoneCrowd.level === 'high'
+                        ? '#EF4444' // red
+                        : zoneCrowd.level === 'medium'
+                        ? '#F59E0B' // amber
+                        : '#10B981' // green
+                      : null;
+                    const effectiveFill = isAdmin && crowdColor ? crowdColor : z.color;
+
                     return (
                       <g key={z.id} data-zone={z.id}>
                         <polygon
                           points={pts}
-                          fill={z.color}
+                          fill={effectiveFill}
                           fillOpacity={isUserInThisZone ? 0.9 : isSelected ? 0.85 : isHovered ? 0.75 : 0.6}
                           stroke={isUserInThisZone ? '#2563EB' : '#1A1A1A'}
                           strokeWidth={isUserInThisZone ? 3.5 : isSelected ? 3 : 2}
                           strokeDasharray={isUserInThisZone ? '6 3' : undefined}
                           filter={isSelected || isHovered ? 'url(#shadowHover)' : 'url(#shadow)'}
-                          style={{ cursor: 'pointer', transition: 'fill-opacity 0.2s, stroke-width 0.15s' }}
+                          style={{ cursor: 'pointer', transition: 'fill-opacity 0.2s, stroke-width 0.15s, fill 0.3s' }}
                           onClick={() => setSelectedZone(isSelected ? null : z)}
                           onMouseEnter={() => setHoveredId(z.id)}
                           onMouseLeave={() => setHoveredId(null)}
@@ -1013,10 +1260,41 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
                         >
                           {z.icon} {z.name.length > 18 ? z.name.slice(0, 17) + '…' : z.name}
                         </text>
+                        {zoneCrowd && (
+                          <g transform={`translate(${cx}, ${cy + (isUserInThisZone ? 24 : 10)})`}>
+                            <rect
+                              x={-34}
+                              y={-8}
+                              width={68}
+                              height={16}
+                              rx={5}
+                              fill="#1A1A1A"
+                              fillOpacity={0.85}
+                            />
+                            <text
+                              x={0}
+                              y={3.5}
+                              textAnchor="middle"
+                              fontSize={9}
+                              fontWeight="900"
+                              fontFamily="monospace"
+                              fill={
+                                zoneCrowd.level === 'high'
+                                  ? '#FCA5A5'
+                                  : zoneCrowd.level === 'medium'
+                                  ? '#FDE68A'
+                                  : '#6EE7B7'
+                              }
+                              style={{ pointerEvents: 'none', userSelect: 'none' }}
+                            >
+                              {isAdmin ? `${zoneCrowd.count} (${zoneCrowd.level.toUpperCase()})` : zoneCrowd.level.toUpperCase()}
+                            </text>
+                          </g>
+                        )}
                         {isUserInThisZone && (
                           <text
                             x={cx}
-                            y={cy + 12}
+                            y={cy + (zoneCrowd ? 40 : 12)}
                             textAnchor="middle"
                             fontSize={10}
                             fontWeight="bold"
@@ -1027,7 +1305,7 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
                             📍 YOU ARE HERE
                           </text>
                         )}
-                        {!isUserInThisZone && isSelected && (
+                        {!isUserInThisZone && isSelected && !zoneCrowd && (
                           <text
                             x={cx}
                             y={cy + 10}
@@ -1497,6 +1775,51 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
                 </p>
               )}
 
+              {/* Live Crowd Details for Selected Zone */}
+              {(() => {
+                const zoneCrowd = crowdData?.zones?.find((cz) => cz.zoneId === selectedZone.id);
+                if (!zoneCrowd) return null;
+                const badgeClass =
+                  zoneCrowd.level === 'high'
+                    ? 'bg-rose-100 text-rose-800 border-rose-300'
+                    : zoneCrowd.level === 'medium'
+                    ? 'bg-amber-100 text-amber-800 border-amber-300'
+                    : 'bg-emerald-100 text-emerald-800 border-emerald-300';
+                const barColor =
+                  zoneCrowd.level === 'high' ? 'bg-rose-500' : zoneCrowd.level === 'medium' ? 'bg-amber-500' : 'bg-emerald-500';
+
+                return (
+                  <div className="p-3 bg-white border border-[#1A1A1A] rounded-xl shadow-sm space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-mono font-bold text-[#1A1A1A]/60 uppercase">
+                        Live Crowd Level
+                      </span>
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase border ${badgeClass}`}>
+                        {zoneCrowd.level} density
+                      </span>
+                    </div>
+                    {isAdmin && (
+                      <div className="flex items-baseline justify-between">
+                        <span className="text-xl font-black text-[#1A1A1A]">
+                          {zoneCrowd.count} <span className="text-xs font-normal text-[#1A1A1A]/60">people</span>
+                        </span>
+                        <span className="text-xs font-bold text-[#1A1A1A]/70">
+                          {zoneCrowd.percentFull}% of {zoneCrowd.capacity}
+                        </span>
+                      </div>
+                    )}
+                    {isAdmin && (
+                      <div className="w-full bg-[#1A1A1A]/10 rounded-full h-1.5 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                          style={{ width: `${Math.min(zoneCrowd.percentFull, 100)}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* Target navigation button */}
               <button
                 onClick={() => {
@@ -1539,7 +1862,10 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
           <div className="mt-auto pt-3 border-t border-[#1A1A1A]/10 text-[10px] text-[#1A1A1A]/60 flex items-start gap-1.5">
             <span className="shrink-0">🔒</span>
             <p>
-              <strong>Privacy Guaranteed:</strong> Location is used in-session only to display your position and is never saved to any database.
+              <strong>Privacy Guaranteed:</strong>{' '}
+              {shareCrowdLocation
+                ? 'Your zone is shared anonymously as a count with organisers; nothing is kept after 60 s.'
+                : 'Location is processed locally in your browser. Coordinates are not stored on any server.'}
             </p>
           </div>
         </div>

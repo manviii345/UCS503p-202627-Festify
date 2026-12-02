@@ -18,6 +18,7 @@ model User {
   ownedFests    Fest[]         @relation("FestOwner")
   events        Event[]        @relation("EventCreator")
   registrations Registration[]
+  crowdPresence CrowdPresence?
 }
 
 model Fest {
@@ -32,6 +33,7 @@ model Fest {
   venueZones      VenueZone[]
   calibration     VenueCalibration?
   notifications   Notification[]
+  crowdPresences  CrowdPresence[]
   createdAt       DateTime        @default(now())
 }
 
@@ -88,6 +90,7 @@ model VenueZone {
   events          Event[]
   gateLogs        GateLog[]       @relation("GateLogZone")
   crowdSnapshots  CrowdSnapshot[] @relation("CrowdSnapshotZone")
+  crowdPresences  CrowdPresence[] @relation("CrowdPresenceZone")
   createdAt       DateTime        @default(now())
 }
 
@@ -140,3 +143,20 @@ model Notification {
   targetEvent   Event?   @relation(fields: [targetEventId], references: [id], onDelete: SetNull)
   createdAt     DateTime @default(now())
 }
+
+// CrowdPresence: Ephemeral real-GPS crowd location per attendee.
+// Exactly one row per user (upserted on each 10s ping), with no movement history.
+model CrowdPresence {
+  id        Int        @id @default(autoincrement())
+  userId    Int        @unique
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  festId    Int
+  fest      Fest       @relation(fields: [festId], references: [id], onDelete: Cascade)
+  zoneId    Int?
+  zone      VenueZone? @relation("CrowdPresenceZone", fields: [zoneId], references: [id], onDelete: SetNull)
+  x         Float
+  y         Float
+  accuracy  Float
+  updatedAt DateTime   @updatedAt
+}
+

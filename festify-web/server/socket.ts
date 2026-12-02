@@ -116,3 +116,11 @@ export function broadcastDensityUpdate(festId: number, data: any) {
   }
 }
 
+export function broadcastCrowdUpdate(festId: number, data?: any) {
+  if (io) {
+    io.to(`fest_${festId}`).emit('crowd_update', data || { at: new Date().toISOString() });
+    io.to(`fest_${festId}`).emit('density_update', data || { at: new Date().toISOString() });
+  }
+}
+
+

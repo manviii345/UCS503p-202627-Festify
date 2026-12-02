@@ -20,6 +20,7 @@
     "bench:ttc": "npx tsx scripts/bench-ttc.ts",
     "test:phase3": "npx tsx server/tests/phase3.test.ts",
     "test:phase4": "npx tsx server/tests/phase4.test.ts",
+    "test:crowd": "npx tsx server/tests/crowd.test.ts",
     "eval:assistant": "npx tsx server/assistant.eval.ts"
   },
   "dependencies": {
