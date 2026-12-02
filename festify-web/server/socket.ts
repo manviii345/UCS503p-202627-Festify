@@ -1,4 +1,4 @@
-import { Server as SocketIOServer, Socket } from 'socket.io';
+﻿import { Server as SocketIOServer, Socket } from 'socket.io';
 import http from 'http';
 import jwt from 'jsonwebtoken';
 
@@ -22,7 +22,7 @@ export function initSocketServer(server: http.Server): SocketIOServer {
     },
   });
 
-  // ─── Socket Authentication Middleware ────────────────────────────────────
+  // â”€â”€â”€ Socket Authentication Middleware â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   io.use((socket: AuthenticatedSocket, next) => {
     const token =
       socket.handshake.auth?.token ||
@@ -45,7 +45,7 @@ export function initSocketServer(server: http.Server): SocketIOServer {
     }
   });
 
-  // ─── Connection & Room Authorization ────────────────────────────────────
+  // â”€â”€â”€ Connection & Room Authorization â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   io.on('connection', (socket: AuthenticatedSocket) => {
     const user = socket.user!;
 
@@ -109,6 +109,13 @@ export function broadcastScheduleUpdate(festId: number, data: any) {
     io.to(`fest_${festId}`).emit('schedule_update', data);
   }
 }
+
+export function broadcastDensityUpdate(festId: number, data: any) {
+  if (io) {
+    io.to(`fest_${festId}`).emit('density_update', data);
+  }
+}
+
 export function broadcastCrowdUpdate(festId: number, data?: any) {
   if (io) {
     io.to(`fest_${festId}`).emit('crowd_update', data || { at: new Date().toISOString() });

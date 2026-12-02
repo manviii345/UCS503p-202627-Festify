@@ -254,6 +254,10 @@ async function main() {
     })
   }
   console.log(`Seeded ${VENUE_ZONES.length} venue zones for festId=${fest.id} (owner=${admin.id})`)
+
+  // Clear calibration so fest starts in uncalibrated state by default
+  await prisma.venueCalibration.deleteMany({ where: { festId: fest.id } });
+  console.log(`Fest ${fest.id} initialized in uncalibrated state (admin can calibrate via UI/API)`);
 }
 
 main()

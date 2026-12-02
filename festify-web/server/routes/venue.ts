@@ -1,6 +1,18 @@
 import { Router } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { authenticateJWT, requireAdmin, AuthRequest } from '../middleware/auth.js';
+import { broadcastCrowdUpdate } from '../socket.js';
+import {
+  computeCalibration,
+  computeCenterCalibration,
+  generateCornerControlPoints,
+  gpsToPlan,
+  validateControlPoints,
+  planDistanceToMeters,
+  haversineDistance,
+  AffineCalibration,
+  ControlPoint,
+} from '../lib/geo.js';
 
 const router = Router({ mergeParams: true });
 const prisma = new PrismaClient();
@@ -17,6 +29,52 @@ function pointInPolygon(px: number, py: number, polygon: number[][]): boolean {
     if (intersects) inside = !inside;
   }
   return inside;
+}
+
+export function parseCalibrationRecord(cal: any): {
+  type: 'center' | 'points';
+  transform: AffineCalibration;
+  controlPoints: ControlPoint[];
+  center: { lat: number; lng: number };
+  widthMeters: number;
+  heightMeters: number;
+  rotationDeg: number;
+} {
+  const parsed = JSON.parse(cal.controlPoints);
+  if (
+    parsed &&
+    typeof parsed === 'object' &&
+    !Array.isArray(parsed) &&
+    (parsed.type === 'center' || parsed.centerLat !== undefined)
+  ) {
+    const transform = computeCenterCalibration(parsed);
+    const controlPoints =
+      parsed.controlPoints && Array.isArray(parsed.controlPoints) && parsed.controlPoints.length >= 3
+        ? parsed.controlPoints
+        : generateCornerControlPoints(transform);
+    return {
+      type: 'center',
+      transform,
+      controlPoints,
+      center: { lat: parsed.centerLat, lng: parsed.centerLng },
+      widthMeters: parsed.widthMeters || 300,
+      heightMeters: parsed.heightMeters || 210,
+      rotationDeg: parsed.rotationDeg || 0,
+    };
+  }
+
+  // Legacy or explicit ControlPoint[] array
+  const controlPoints = parsed as ControlPoint[];
+  const transform = computeCalibration(controlPoints);
+  return {
+    type: 'points',
+    transform,
+    controlPoints,
+    center: { lat: transform.lat0, lng: transform.lng0 },
+    widthMeters: Math.round((1000 / transform.scale) * 10) / 10,
+    heightMeters: Math.round((700 / transform.scale) * 10) / 10,
+    rotationDeg: 0,
+  };
 }
 
 const DEFAULT_VENUE_ZONES = [
@@ -84,6 +142,179 @@ router.get('/:festId/venue', async (req, res) => {
 });
 
 /**
+ * GET /api/fests/:festId/venue/calibration
+ * Returns the GPS calibration for the given fest.
+ */
+router.get('/:festId/venue/calibration', async (req, res) => {
+  const festId = Number(req.params.festId);
+  if (isNaN(festId)) {
+    return res.status(400).json({ error: 'Invalid festId' });
+  }
+
+  try {
+    const cal = await prisma.venueCalibration.findUnique({
+      where: { festId },
+    });
+
+    if (!cal) {
+      return res.status(404).json({ error: 'Calibration not found', calibration: null });
+    }
+
+    const { type, transform, controlPoints, center, widthMeters, heightMeters, rotationDeg } =
+      parseCalibrationRecord(cal);
+
+    res.json({
+      id: cal.id,
+      festId: cal.festId,
+      type,
+      center,
+      widthMeters,
+      heightMeters,
+      rotationDeg,
+      controlPoints,
+      transform,
+      scale: transform.scale,
+      createdAt: cal.createdAt,
+    });
+  } catch (error) {
+    console.error('GET /venue/calibration error:', error);
+    res.status(500).json({ error: 'Failed to fetch calibration' });
+  }
+});
+
+/**
+ * POST /api/fests/:festId/venue/calibration
+ * Admin-only, owner-only. Sets or updates GPS calibration.
+ * Supports:
+ * 1. Venue centre: { centerLat, centerLng, widthMeters?, heightMeters?, rotationDeg? }
+ * 2. 3-point affine: { controlPoints: [{lat, lng, x, y}, ...] }
+ */
+router.post(
+  '/:festId/venue/calibration',
+  authenticateJWT,
+  requireAdmin,
+  async (req: AuthRequest, res) => {
+    const festId = Number(req.params.festId);
+    if (isNaN(festId)) {
+      return res.status(400).json({ error: 'Invalid festId' });
+    }
+
+    // Tenant isolation: caller must own this fest
+    const fest = await prisma.fest.findUnique({ where: { id: festId } });
+    const isOwner = req.user!.id === festId || (fest && fest.ownerId === req.user!.id);
+    if (!isOwner) {
+      return res.status(403).json({
+        error: 'Forbidden: you can only calibrate your own fest',
+      });
+    }
+
+    const body = req.body || {};
+
+    try {
+      // 1. Center-based calibration
+      if (body.centerLat !== undefined || body.type === 'center') {
+        const centerLat = Number(body.centerLat);
+        const centerLng = Number(body.centerLng);
+        const widthMeters = body.widthMeters !== undefined ? Number(body.widthMeters) : 300;
+        const heightMeters = body.heightMeters !== undefined ? Number(body.heightMeters) : 210;
+        const rotationDeg = body.rotationDeg !== undefined ? Number(body.rotationDeg) : 0;
+
+        if (isNaN(centerLat) || centerLat < -90 || centerLat > 90) {
+          return res.status(400).json({ error: 'centerLat must be a number between -90 and 90' });
+        }
+        if (isNaN(centerLng) || centerLng < -180 || centerLng > 180) {
+          return res.status(400).json({ error: 'centerLng must be a number between -180 and 180' });
+        }
+        if (isNaN(widthMeters) || widthMeters <= 0) {
+          return res.status(400).json({ error: 'widthMeters must be a positive number' });
+        }
+        if (isNaN(heightMeters) || heightMeters <= 0) {
+          return res.status(400).json({ error: 'heightMeters must be a positive number' });
+        }
+
+        const transform = computeCenterCalibration({
+          centerLat,
+          centerLng,
+          widthMeters,
+          heightMeters,
+          rotationDeg,
+        });
+
+        const controlPoints = generateCornerControlPoints(transform);
+
+        const recordPayload = {
+          type: 'center',
+          centerLat,
+          centerLng,
+          widthMeters,
+          heightMeters,
+          rotationDeg,
+          controlPoints,
+        };
+
+        const calibration = await prisma.venueCalibration.upsert({
+          where: { festId },
+          update: { controlPoints: JSON.stringify(recordPayload) },
+          create: { festId, controlPoints: JSON.stringify(recordPayload) },
+        });
+
+        return res.status(200).json({
+          id: calibration.id,
+          festId,
+          type: 'center',
+          center: { lat: centerLat, lng: centerLng },
+          widthMeters,
+          heightMeters,
+          rotationDeg,
+          controlPoints,
+          transform,
+          scale: transform.scale,
+          createdAt: calibration.createdAt,
+        });
+      }
+
+      // 2. Control points / 3-point calibration
+      const { controlPoints } = body;
+      const validation = validateControlPoints(controlPoints);
+      if (!validation.valid) {
+        return res.status(400).json({ error: validation.error });
+      }
+
+      const transform = computeCalibration(controlPoints);
+
+      const calibration = await prisma.venueCalibration.upsert({
+        where: { festId },
+        update: {
+          controlPoints: JSON.stringify(controlPoints),
+        },
+        create: {
+          festId,
+          controlPoints: JSON.stringify(controlPoints),
+        },
+      });
+
+      res.status(200).json({
+        id: calibration.id,
+        festId,
+        type: 'points',
+        center: { lat: transform.lat0, lng: transform.lng0 },
+        widthMeters: Math.round((1000 / transform.scale) * 10) / 10,
+        heightMeters: Math.round((700 / transform.scale) * 10) / 10,
+        rotationDeg: 0,
+        controlPoints,
+        transform,
+        scale: transform.scale,
+        createdAt: calibration.createdAt,
+      });
+    } catch (error: any) {
+      console.error('POST /venue/calibration error:', error);
+      res.status(400).json({ error: error.message || 'Failed to compute calibration' });
+    }
+  }
+);
+
+
+/**
  * POST /api/fests/:festId/venue/zones
  * Admin-only. Creates a new venue zone.
  * Enforces tenant isolation: the authenticated admin must own this festId (festId === req.user.id).
@@ -97,7 +328,9 @@ router.post('/:festId/venue/zones', authenticateJWT, requireAdmin, async (req: A
     return res.status(400).json({ error: 'Invalid festId' });
   }
 
-  if (req.user!.id !== festId) {
+  const fest = await prisma.fest.findUnique({ where: { id: festId } });
+  const isOwner = req.user!.id === festId || (fest && fest.ownerId === req.user!.id);
+  if (!isOwner) {
     return res.status(403).json({
       error: 'Forbidden: you can only manage zones for your own fest',
     });
@@ -131,11 +364,179 @@ router.post('/:festId/venue/zones', authenticateJWT, requireAdmin, async (req: A
 });
 
 /**
+ * Shared helper to resolve coordinates (lat/lng or x/y) against venue calibration and zones.
+ * Reused by both POST /venue/locate and POST /crowd/ping to ensure 100% DRY consistency.
+ */
+export interface LocateCoordinatesInput {
+  x?: number;
+  y?: number;
+  lat?: number;
+  lng?: number;
+  accuracy?: number;
+}
+
+export interface ResolvedLocation {
+  targetX: number;
+  targetY: number;
+  scale: number;
+  distanceFromCenter: number;
+  insideVenue: boolean;
+  matchedZone: any | null;
+  nearestLandmark: any | null;
+  nearestGate: any | null;
+  distanceMeters: number;
+  accuracy: number | null;
+}
+
+export async function resolveVenueCoordinates(
+  festId: number,
+  coords: LocateCoordinatesInput,
+  options: { requireCalibration?: boolean } = {}
+): Promise<{ error?: string; status?: number; data?: ResolvedLocation }> {
+  const { x, y, lat, lng, accuracy } = coords;
+  const targetAccuracy = typeof accuracy === 'number' ? accuracy : null;
+
+  const calibrationRecord = await prisma.venueCalibration.findUnique({
+    where: { festId },
+  });
+
+  if (options.requireCalibration && !calibrationRecord) {
+    return {
+      error: 'Venue has not been calibrated with GPS coordinates yet. Please calibrate the map first.',
+      status: 409,
+    };
+  }
+
+  let targetX: number;
+  let targetY: number;
+  let scale = 1.0;
+  let distanceFromCenter = 0;
+
+  if (typeof lat === 'number' && typeof lng === 'number') {
+    if (!calibrationRecord) {
+      return {
+        error: 'Venue has not been calibrated with GPS coordinates yet. Please calibrate the map first.',
+        status: 409,
+      };
+    }
+
+    const { transform } = parseCalibrationRecord(calibrationRecord);
+    const planPt = gpsToPlan(lat, lng, transform);
+    targetX = planPt.x;
+    targetY = planPt.y;
+    scale = transform.scale;
+    distanceFromCenter = Math.round(haversineDistance(lat, lng, transform.lat0, transform.lng0) * 10) / 10;
+  } else if (typeof x === 'number' && typeof y === 'number') {
+    targetX = x;
+    targetY = y;
+    if (calibrationRecord) {
+      try {
+        const { transform } = parseCalibrationRecord(calibrationRecord);
+        scale = transform.scale;
+      } catch {
+        scale = 1.0;
+      }
+    }
+    distanceFromCenter = Math.round(planDistanceToMeters(targetX, targetY, 500, 350, scale) * 10) / 10;
+  } else {
+    return {
+      error: 'Body must include either { lat: number, lng: number } or { x: number, y: number }',
+      status: 400,
+    };
+  }
+
+  // Check plan boundaries (1000 x 700)
+  const insideVenue = targetX >= 0 && targetX <= 1000 && targetY >= 0 && targetY <= 700;
+
+  const zones = await prisma.venueZone.findMany({ where: { festId } });
+
+  let matchedZone: (typeof zones[number] & { coordinates: any }) | null = null;
+  let nearestLandmark: (typeof zones[number] & { coordinates: any }) | null = null;
+  let nearestGate: (typeof zones[number] & { coordinates: any }) | null = null;
+  let minLandmarkDist = Infinity;
+  let minGateDist = Infinity;
+
+  // 1. Ray-cast point-in-polygon for zones
+  if (insideVenue) {
+    for (const z of zones) {
+      const parsedCoords = JSON.parse(z.coordinates);
+      if (z.type === 'zone') {
+        if (pointInPolygon(targetX, targetY, parsedCoords as number[][])) {
+          matchedZone = { ...z, coordinates: parsedCoords };
+          break;
+        }
+      }
+    }
+  }
+
+  // 2. Find nearest landmark and nearest gate
+  for (const z of zones) {
+    const parsedCoords = JSON.parse(z.coordinates);
+    if (z.type === 'landmark') {
+      const [lx, ly] = parsedCoords as [number, number];
+      const dist = Math.sqrt((targetX - lx) ** 2 + (targetY - ly) ** 2);
+      if (dist < minLandmarkDist) {
+        minLandmarkDist = dist;
+        nearestLandmark = { ...z, coordinates: parsedCoords };
+      }
+    }
+    if (z.category === 'gate') {
+      let gx = 500, gy = 350;
+      if (z.type === 'landmark') {
+        [gx, gy] = parsedCoords as [number, number];
+      } else if (Array.isArray(parsedCoords) && parsedCoords.length > 0) {
+        gx = parsedCoords.reduce((s: number, p: number[]) => s + p[0], 0) / parsedCoords.length;
+        gy = parsedCoords.reduce((s: number, p: number[]) => s + p[1], 0) / parsedCoords.length;
+      }
+      const gDist = Math.sqrt((targetX - gx) ** 2 + (targetY - gy) ** 2);
+      if (gDist < minGateDist) {
+        minGateDist = gDist;
+        nearestGate = { ...z, coordinates: parsedCoords };
+      }
+    }
+  }
+
+  // Distance to nearest landmark in meters
+  let landmarkDistanceMeters: number | null = null;
+  if (nearestLandmark && scale > 0) {
+    landmarkDistanceMeters = planDistanceToMeters(
+      targetX,
+      targetY,
+      nearestLandmark.coordinates[0],
+      nearestLandmark.coordinates[1],
+      scale
+    );
+    landmarkDistanceMeters = Math.round(landmarkDistanceMeters * 10) / 10;
+  }
+
+  const distanceMeters = insideVenue ? (landmarkDistanceMeters ?? distanceFromCenter) : distanceFromCenter;
+
+  return {
+    data: {
+      targetX,
+      targetY,
+      scale,
+      distanceFromCenter,
+      insideVenue,
+      matchedZone,
+      nearestLandmark,
+      nearestGate,
+      distanceMeters,
+      accuracy: targetAccuracy,
+    },
+  };
+}
+
+/**
  * POST /api/fests/:festId/venue/locate
- * Public. Accepts { x, y } and returns the first zone that contains the point.
- * Uses ray-casting for polygons; Euclidean distance (radius 30) for landmarks.
+ * Public. Accepts either:
+ *   1. GPS: { lat: number, lng: number, accuracy?: number }
+ *   2. Plan units: { x: number, y: number, accuracy?: number }
  *
- * Response: { zone } or { zone: null }
+ * Converts GPS coordinates via the fest's VenueCalibration (center-based or 3-point affine).
+ * Returns { x, y, zone, nearestLandmark, nearestGate, distanceMeters, distanceFromCenter, accuracy, insideVenue }.
+ * If lat/lng given but no calibration exists -> 409 Conflict.
+ * If point falls outside plan bounds (0..1000 x 0..700) -> insideVenue=false.
  */
 router.post('/:festId/venue/locate', async (req, res) => {
   const festId = Number(req.params.festId);
@@ -143,39 +544,467 @@ router.post('/:festId/venue/locate', async (req, res) => {
     return res.status(400).json({ error: 'Invalid festId' });
   }
 
-  const { x, y } = req.body;
-  if (typeof x !== 'number' || typeof y !== 'number') {
-    return res.status(400).json({ error: 'Body must include { x: number, y: number }' });
-  }
-
   try {
-    const zones = await prisma.venueZone.findMany({ where: { festId } });
-
-    let matched: (typeof zones[number] & { coordinates: any }) | null = null;
-
-    for (const z of zones) {
-      const coords = JSON.parse(z.coordinates);
-
-      if (z.type === 'landmark') {
-        const [lx, ly] = coords as [number, number];
-        const dist = Math.sqrt((x - lx) ** 2 + (y - ly) ** 2);
-        if (dist <= 30) {
-          matched = { ...z, coordinates: coords };
-          break;
-        }
-      } else {
-        if (pointInPolygon(x, y, coords as number[][])) {
-          matched = { ...z, coordinates: coords };
-          break;
-        }
-      }
+    const result = await resolveVenueCoordinates(festId, req.body, { requireCalibration: false });
+    if (result.error) {
+      return res.status(result.status || 400).json({ error: result.error });
     }
 
-    res.json({ zone: matched });
+    const { targetX, targetY, matchedZone, nearestLandmark, nearestGate, distanceMeters, distanceFromCenter, accuracy, insideVenue } = result.data!;
+
+    // Legacy compatibility: If no zone matched, but near a landmark within 30 units
+    let minLandmarkDist = Infinity;
+    if (nearestLandmark) {
+      minLandmarkDist = Math.sqrt((targetX - nearestLandmark.coordinates[0]) ** 2 + (targetY - nearestLandmark.coordinates[1]) ** 2);
+    }
+    const finalZone = matchedZone || (minLandmarkDist <= 30 && insideVenue ? nearestLandmark : null);
+
+    res.json({
+      x: Math.round(targetX * 10) / 10,
+      y: Math.round(targetY * 10) / 10,
+      zone: finalZone,
+      nearestLandmark,
+      nearestGate,
+      distanceMeters,
+      distanceFromCenter,
+      accuracy,
+      insideVenue,
+    });
   } catch (error) {
     console.error('POST /venue/locate error:', error);
-    res.status(500).json({ error: 'Failed to locate zone' });
+    res.status(500).json({ error: 'Failed to locate position on venue map' });
   }
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// CROWD PRESENCE & GPS TELEMETRY ROUTES
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * POST /api/fests/:festId/crowd/ping
+ * Student JWT required.
+ * Accepts: { lat, lng, accuracy } or { x, y, accuracy } for simulate mode.
+ * - Reuses calibration + pointInPolygon logic from resolveVenueCoordinates.
+ * - 409 if venue is not calibrated.
+ * - Ignores accuracy > 50 m.
+ * - Upserts CrowdPresence (exactly one row per user, zero history).
+ */
+router.post('/:festId/crowd/ping', authenticateJWT, async (req: AuthRequest, res) => {
+  const festId = Number(req.params.festId);
+  if (isNaN(festId)) {
+    return res.status(400).json({ error: 'Invalid festId' });
+  }
+
+  try {
+    // 1. Verify venue calibration first -> 409 if uncalibrated
+    const calibrationRecord = await prisma.venueCalibration.findUnique({
+      where: { festId },
+    });
+    if (!calibrationRecord) {
+      return res.status(409).json({
+        error: 'Venue has not been calibrated with GPS coordinates yet. Please calibrate the map first.',
+      });
+    }
+
+    // 2. Accuracy check: ignore accuracy > 50 m
+    const accuracy = typeof req.body.accuracy === 'number' ? req.body.accuracy : 5;
+    if (accuracy > 50) {
+      return res.json({
+        ignored: true,
+        reason: 'Low accuracy (> 50m) ignored for crowd counting',
+      });
+    }
+
+    // 3. Resolve position and zone containment
+    const result = await resolveVenueCoordinates(festId, req.body, { requireCalibration: true });
+    if (result.error) {
+      return res.status(result.status || 400).json({ error: result.error });
+    }
+
+    const { targetX, targetY, matchedZone, insideVenue } = result.data!;
+    const zoneId = matchedZone ? matchedZone.id : null;
+
+    // 4. Upsert single row per user (no historical trail)
+    const presence = await prisma.crowdPresence.upsert({
+      where: { userId: req.user!.id },
+      create: {
+        userId: req.user!.id,
+        festId,
+        zoneId,
+        x: targetX,
+        y: targetY,
+        accuracy,
+      },
+      update: {
+        festId,
+        zoneId,
+        x: targetX,
+        y: targetY,
+        accuracy,
+        updatedAt: new Date(),
+      },
+    });
+
+    // 5. Broadcast real-time push update to Socket.IO room
+    broadcastCrowdUpdate(festId, {
+      userId: req.user!.id,
+      zoneId,
+      insideVenue,
+      at: new Date().toISOString(),
+    });
+
+    res.json({
+      success: true,
+      zoneId: presence.zoneId,
+      insideVenue,
+      updatedAt: presence.updatedAt,
+    });
+  } catch (error) {
+    console.error('POST /crowd/ping error:', error);
+    res.status(500).json({ error: 'Failed to record crowd presence' });
+  }
+});
+
+/**
+ * DELETE /api/fests/:festId/crowd/ping
+ * Opt-out: deletes the caller's row immediately.
+ */
+router.delete('/:festId/crowd/ping', authenticateJWT, async (req: AuthRequest, res) => {
+  const festId = Number(req.params.festId);
+  if (isNaN(festId)) {
+    return res.status(400).json({ error: 'Invalid festId' });
+  }
+
+  try {
+    await prisma.crowdPresence.deleteMany({
+      where: { userId: req.user!.id },
+    });
+
+    broadcastCrowdUpdate(festId, {
+      userId: req.user!.id,
+      optedOut: true,
+      at: new Date().toISOString(),
+    });
+
+    res.json({
+      success: true,
+      message: 'Opted out of crowd location sharing',
+    });
+  } catch (error) {
+    console.error('DELETE /crowd/ping error:', error);
+    res.status(500).json({ error: 'Failed to remove crowd presence' });
+  }
+});
+
+/**
+ * GET /api/fests/:festId/crowd
+ * ADMIN, owner-only (403 otherwise).
+ * Returns:
+ *   per zone: { zoneId, name, count, capacity, percentFull, level: 'low' | 'medium' | 'high' }
+ *   total: total active in last 60s
+ *   outsideVenue / "outside venue": count outside venue bounds
+ *
+ * Deletes stale rows (> 60s) on read. Anonymous counts only (zero usernames/IDs in output).
+ */
+router.get('/:festId/crowd', authenticateJWT, requireAdmin, async (req: AuthRequest, res) => {
+  const festId = Number(req.params.festId);
+  if (isNaN(festId)) {
+    return res.status(400).json({ error: 'Invalid festId' });
+  }
+
+  try {
+    const fest = await prisma.fest.findUnique({ where: { id: festId } });
+    if (!fest) {
+      return res.status(404).json({ error: 'Fest not found' });
+    }
+
+    // Tenant isolation: only the fest owner admin can view real crowd counts
+    const isOwner = req.user!.id === festId || fest.ownerId === req.user!.id;
+    if (!isOwner) {
+      return res.status(403).json({ error: 'Forbidden: Cross-tenant access rejected' });
+    }
+
+    // Delete stale rows on read (> 60s)
+    const staleThreshold = new Date(Date.now() - 60 * 1000);
+    await prisma.crowdPresence.deleteMany({
+      where: {
+        festId,
+        updatedAt: { lt: staleThreshold },
+      },
+    });
+
+    // Query active presences
+    const presences = await prisma.crowdPresence.findMany({
+      where: {
+        festId,
+        updatedAt: { gte: staleThreshold },
+      },
+    });
+
+    // Query polygon zones for this fest
+    const zones = await prisma.venueZone.findMany({
+      where: { festId, type: 'zone' },
+    });
+
+    const total = presences.length;
+    let outsideVenue = 0;
+    const countByZone: Record<number, number> = {};
+
+    for (const p of presences) {
+      if (p.x < 0 || p.x > 1000 || p.y < 0 || p.y > 700) {
+        outsideVenue++;
+      } else if (p.zoneId) {
+        countByZone[p.zoneId] = (countByZone[p.zoneId] || 0) + 1;
+      }
+    }
+
+    const zoneResults = zones.map((z) => {
+      const count = countByZone[z.id] || 0;
+      let capacity = 500;
+      const match = z.description?.match(/capacity\s*(\d+)/i);
+      if (match) {
+        capacity = parseInt(match[1], 10);
+      }
+      const percentFull = capacity > 0 ? Math.round((count / capacity) * 100) : 0;
+      let level: 'low' | 'medium' | 'high' = 'low';
+      if (percentFull >= 80) level = 'high';
+      else if (percentFull >= 40) level = 'medium';
+
+      return {
+        zoneId: z.id,
+        name: z.name,
+        count,
+        capacity,
+        percentFull,
+        level,
+      };
+    });
+
+    res.json({
+      festId,
+      total,
+      outsideVenue,
+      'outside venue': outsideVenue,
+      zones: zoneResults,
+    });
+  } catch (error) {
+    console.error('GET /crowd error:', error);
+    res.status(500).json({ error: 'Failed to fetch crowd data' });
+  }
+});
+
+/**
+ * GET /api/fests/:festId/crowd/levels
+ * Optional read-only version for students: levels only, no exact counts.
+ * Default off (controlled by fest.branding setting).
+ */
+router.get('/:festId/crowd/levels', async (req, res) => {
+  const festId = Number(req.params.festId);
+  if (isNaN(festId)) {
+    return res.status(400).json({ error: 'Invalid festId' });
+  }
+
+  try {
+    const fest = await prisma.fest.findUnique({ where: { id: festId } });
+    if (!fest) {
+      return res.status(404).json({ error: 'Fest not found' });
+    }
+
+    let enabled = false;
+    if (fest.branding) {
+      try {
+        const parsed = JSON.parse(fest.branding);
+        enabled = Boolean(parsed.showCrowdLevels);
+      } catch {
+        enabled = fest.branding.includes('showCrowdLevels');
+      }
+    }
+
+    if (!enabled) {
+      return res.json({ enabled: false, zones: [] });
+    }
+
+    // Delete stale rows on read (> 60s)
+    const staleThreshold = new Date(Date.now() - 60 * 1000);
+    await prisma.crowdPresence.deleteMany({
+      where: {
+        festId,
+        updatedAt: { lt: staleThreshold },
+      },
+    });
+
+    const presences = await prisma.crowdPresence.findMany({
+      where: {
+        festId,
+        updatedAt: { gte: staleThreshold },
+      },
+    });
+
+    const zones = await prisma.venueZone.findMany({
+      where: { festId, type: 'zone' },
+    });
+
+    const countByZone: Record<number, number> = {};
+    for (const p of presences) {
+      if (p.zoneId) {
+        countByZone[p.zoneId] = (countByZone[p.zoneId] || 0) + 1;
+      }
+    }
+
+    const levels = zones.map((z) => {
+      const count = countByZone[z.id] || 0;
+      let capacity = 500;
+      const match = z.description?.match(/capacity\s*(\d+)/i);
+      if (match) {
+        capacity = parseInt(match[1], 10);
+      }
+      const percentFull = capacity > 0 ? Math.round((count / capacity) * 100) : 0;
+      let level: 'low' | 'medium' | 'high' = 'low';
+      if (percentFull >= 80) level = 'high';
+      else if (percentFull >= 40) level = 'medium';
+
+      return {
+        zoneId: z.id,
+        name: z.name,
+        level,
+      };
+    });
+
+    res.json({
+      enabled: true,
+      zones: levels,
+    });
+  } catch (error) {
+    console.error('GET /crowd/levels error:', error);
+    res.status(500).json({ error: 'Failed to fetch crowd levels' });
+  }
+});
+
+/**
+ * POST /api/fests/:festId/crowd/settings
+ * Admin owner-only: configure student crowd visibility flag.
+ */
+router.post('/:festId/crowd/settings', authenticateJWT, requireAdmin, async (req: AuthRequest, res) => {
+  const festId = Number(req.params.festId);
+  if (isNaN(festId)) return res.status(400).json({ error: 'Invalid festId' });
+
+  const fest = await prisma.fest.findUnique({ where: { id: festId } });
+  if (!fest) return res.status(404).json({ error: 'Fest not found' });
+  const isOwner = req.user!.id === festId || fest.ownerId === req.user!.id;
+  if (!isOwner) return res.status(403).json({ error: 'Forbidden: you can only update your own fest' });
+
+  const showCrowdLevels = Boolean(req.body.showCrowdLevels);
+  let brandingObj: any = {};
+  if (fest.branding) {
+    try {
+      brandingObj = JSON.parse(fest.branding);
+    } catch {
+      brandingObj = { theme: fest.branding };
+    }
+  }
+  brandingObj.showCrowdLevels = showCrowdLevels;
+
+  await prisma.fest.update({
+    where: { id: festId },
+    data: { branding: JSON.stringify(brandingObj) },
+  });
+
+  res.json({ success: true, showCrowdLevels });
+});
+
+/**
+ * POST /api/fests/:festId/crowd/simulate
+ * Admin dev tool: inserts N fake student presences spread across zones.
+ * Clearly marked as simulated and auto-expiring after 60s.
+ */
+router.post('/:festId/crowd/simulate', authenticateJWT, requireAdmin, async (req: AuthRequest, res) => {
+  const festId = Number(req.params.festId);
+  if (isNaN(festId)) return res.status(400).json({ error: 'Invalid festId' });
+
+  const fest = await prisma.fest.findUnique({ where: { id: festId } });
+  if (!fest) return res.status(404).json({ error: 'Fest not found' });
+  const isOwner = req.user!.id === festId || fest.ownerId === req.user!.id;
+  if (!isOwner) return res.status(403).json({ error: 'Forbidden: you can only simulate crowd for your own fest' });
+
+  const count = Math.min(Math.max(Number(req.body.count) || 25, 1), 200);
+
+  const zones = await prisma.venueZone.findMany({
+    where: { festId, type: 'zone' },
+  });
+
+  const createdPresences = [];
+
+  for (let i = 1; i <= count; i++) {
+    const simUsername = `sim_student_${festId}_${i}`;
+    const simUser = await prisma.user.upsert({
+      where: { username: simUsername },
+      update: {},
+      create: {
+        username: simUsername,
+        password: '$2a$10$N9qo8uLOICKgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', // dummy bcrypt
+        role: 'STUDENT',
+      },
+    });
+
+    // 15% chance outside venue, otherwise distribute among polygon zones
+    const isOutside = Math.random() < 0.15 || zones.length === 0;
+    let targetX = 500;
+    let targetY = 350;
+    let chosenZoneId: number | null = null;
+
+    if (isOutside) {
+      targetX = Math.random() < 0.5 ? -35 : 1035;
+      targetY = Math.round(Math.random() * 700);
+    } else {
+      const z = zones[Math.floor(Math.random() * zones.length)];
+      chosenZoneId = z.id;
+      const coords = JSON.parse(z.coordinates) as number[][];
+      if (Array.isArray(coords) && coords.length > 0) {
+        const cx = coords.reduce((acc, p) => acc + p[0], 0) / coords.length;
+        const cy = coords.reduce((acc, p) => acc + p[1], 0) / coords.length;
+        targetX = Math.round(cx + (Math.random() - 0.5) * 40);
+        targetY = Math.round(cy + (Math.random() - 0.5) * 40);
+      }
+    }
+
+    const presence = await prisma.crowdPresence.upsert({
+      where: { userId: simUser.id },
+      create: {
+        userId: simUser.id,
+        festId,
+        zoneId: chosenZoneId,
+        x: targetX,
+        y: targetY,
+        accuracy: 5,
+        updatedAt: new Date(),
+      },
+      update: {
+        festId,
+        zoneId: chosenZoneId,
+        x: targetX,
+        y: targetY,
+        accuracy: 5,
+        updatedAt: new Date(),
+      },
+    });
+
+    createdPresences.push(presence);
+  }
+
+  broadcastCrowdUpdate(festId, {
+    simulated: true,
+    count: createdPresences.length,
+    at: new Date().toISOString(),
+  });
+
+  res.json({
+    success: true,
+    simulated: true,
+    count: createdPresences.length,
+    expiresInSeconds: 60,
+    message: `Simulated ${createdPresences.length} students across zones (auto-expiring in 60s)`,
+  });
+});
+
 export default router;
+
