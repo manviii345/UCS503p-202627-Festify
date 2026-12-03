@@ -13,29 +13,59 @@ interface CreateEventModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
-  initialData?: any; // For editing if needed
+  event?: any | null; // when set, the modal edits this event instead of creating one
 }
 
-export default function CreateEventModal({ isOpen, onClose, onSuccess }: CreateEventModalProps) {
-  const [formData, setFormData] = useState({
-    name: '',
-    description: '',
-    image: '',
-    category: 'Technical',
-    date: '',
-    startTime: '',
-    endTime: '',
-    venue: '',
-    zoneId: '',
-    maxParticipants: '',
-    registrationDeadline: '',
-    rules: '',
-    prizes: '',
-    contact: ''
-  });
+const EMPTY_FORM = {
+  name: '',
+  description: '',
+  image: '',
+  category: 'Technical',
+  date: '',
+  startTime: '',
+  endTime: '',
+  venue: '',
+  zoneId: '',
+  maxParticipants: '',
+  registrationDeadline: '',
+  rules: '',
+  prizes: '',
+  contact: '',
+  mapImage: ''
+};
+
+export default function CreateEventModal({ isOpen, onClose, onSuccess, event }: CreateEventModalProps) {
+  const [formData, setFormData] = useState({ ...EMPTY_FORM });
   const [zones, setZones] = useState<ZoneOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
+
+  // Prefill the form when editing an existing event; reset it for creation.
+  useEffect(() => {
+    if (isOpen) {
+      if (event) {
+        setFormData({
+          name: event.name || '',
+          description: event.description || '',
+          image: event.image || '',
+          category: event.category || 'Technical',
+          date: event.date || '',
+          startTime: event.startTime || '',
+          endTime: event.endTime || '',
+          venue: event.venue || '',
+          zoneId: event.zoneId ? String(event.zoneId) : '',
+          maxParticipants: event.maxParticipants ? String(event.maxParticipants) : '',
+          registrationDeadline: event.registrationDeadline || '',
+          rules: event.rules || '',
+          prizes: event.prizes || '',
+          contact: event.contact || '',
+          mapImage: event.mapImage || ''
+        });
+      } else {
+        setFormData({ ...EMPTY_FORM });
+      }
+    }
+  }, [isOpen, event]);
 
   useEffect(() => {
     if (isOpen) {
@@ -48,6 +78,20 @@ export default function CreateEventModal({ isOpen, onClose, onSuccess }: CreateE
         .catch(err => console.error('Failed to load venue zones', err));
     }
   }, [isOpen]);
+
+  // Reads a chosen map image file into a data URL (kept on the event, shown to students).
+  const handleMapUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    if (file.size > 2500000) {
+      alert('Map image must be smaller than about 2 MB.');
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setFormData(prev => ({ ...prev, mapImage: String(reader.result || '') }));
+    reader.readAsDataURL(file);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -65,8 +109,8 @@ export default function CreateEventModal({ isOpen, onClose, onSuccess }: CreateE
         zoneId: formData.zoneId ? Number(formData.zoneId) : null
       };
 
-      const res = await fetch('/api/admin/events', {
-        method: 'POST',
+      const res = await fetch(event ? `/api/admin/events/${event.id}` : '/api/admin/events', {
+        method: event ? 'PUT' : 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
@@ -79,11 +123,11 @@ export default function CreateEventModal({ isOpen, onClose, onSuccess }: CreateE
         onClose();
       } else {
         const errData = await res.json();
-        alert(errData.error || 'Failed to create event');
+        alert(errData.error || (event ? 'Failed to update event' : 'Failed to create event'));
       }
     } catch (error) {
       console.error(error);
-      alert('Error creating event');
+      alert(event ? 'Error updating event' : 'Error creating event');
     } finally {
       setLoading(false);
     }
@@ -152,7 +196,7 @@ export default function CreateEventModal({ isOpen, onClose, onSuccess }: CreateE
           ✕
         </button>
 
-        <h3 className="text-2xl font-black text-[#1A1A1A] mb-6">+ Create New Event</h3>
+        <h3 className="text-2xl font-black text-[#1A1A1A] mb-6">{event ? '✏️ Edit Event' : '+ Create New Event'}</h3>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -192,6 +236,27 @@ export default function CreateEventModal({ isOpen, onClose, onSuccess }: CreateE
           <div>
             <label className="block text-[10px] font-bold uppercase tracking-wider text-[#1A1A1A]/70 mb-1">Poster/Image URL</label>
             <input name="image" value={formData.image} onChange={handleChange} type="url" placeholder="https://..." className="w-full p-2.5 bg-[#EFE8D8] border-2 border-[#1A1A1A] rounded-xl text-xs font-semibold focus:outline-none focus:border-[#F06E38]" />
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-[#1A1A1A]/70 mb-1">Event Map (optional, image up to ~2 MB)</label>
+            <div className="flex items-center gap-3 flex-wrap">
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                onChange={handleMapUpload}
+                className="text-xs font-semibold file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-2 file:border-[#1A1A1A] file:bg-[#F4C430] file:text-xs file:font-bold file:cursor-pointer"
+                id="event-map-upload"
+              />
+              {formData.mapImage && (
+                <button type="button" onClick={() => setFormData(prev => ({ ...prev, mapImage: '' }))} className="px-2.5 py-1 rounded-lg text-[10px] font-bold border border-[#1A1A1A] bg-red-100 hover:bg-red-200 text-red-600">
+                  Remove map
+                </button>
+              )}
+            </div>
+            {formData.mapImage && (
+              <img src={formData.mapImage} alt="Event map preview" className="mt-2 max-h-40 rounded-xl border-2 border-[#1A1A1A] object-contain bg-white" />
+            )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -256,7 +321,7 @@ export default function CreateEventModal({ isOpen, onClose, onSuccess }: CreateE
               Cancel
             </button>
             <button type="submit" disabled={loading} className="px-5 py-2.5 bg-[#F4C430] text-[#1A1A1A] text-xs font-bold rounded-xl border-2 border-[#1A1A1A] shadow-[3px_3px_0px_#1A1A1A] hover:bg-[#F06E38] hover:text-white transition-colors uppercase tracking-wide">
-              {loading ? 'Publishing...' : 'Publish Event'}
+              {loading ? 'Saving...' : (event ? 'Save Changes' : 'Publish Event')}
             </button>
           </div>
         </form>

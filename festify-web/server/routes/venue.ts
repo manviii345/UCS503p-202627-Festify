@@ -429,6 +429,15 @@ export async function resolveVenueCoordinates(
     scale = transform.scale;
     distanceFromCenter = Math.round(haversineDistance(lat, lng, transform.lat0, transform.lng0) * 10) / 10;
   } else if (typeof x === 'number' && typeof y === 'number') {
+    // Direct plan coordinates are a dev/test escape hatch only. In production the
+    // map must reflect real device GPS, so x/y bodies are rejected unless the
+    // simulate flag is explicitly enabled.
+    if (process.env.ENABLE_CROWD_SIMULATE !== 'true') {
+      return {
+        error: 'Body must include real device GPS coordinates { lat: number, lng: number }',
+        status: 400,
+      };
+    }
     targetX = x;
     targetY = y;
     if (calibrationRecord) {
@@ -585,7 +594,7 @@ router.post('/:festId/venue/locate', async (req, res) => {
 /**
  * POST /api/fests/:festId/crowd/ping
  * Student JWT required.
- * Accepts: { lat, lng, accuracy } or { x, y, accuracy } for simulate mode.
+ * Accepts: { lat, lng, accuracy } from the device GPS. { x, y } plan coordinates are dev/test only (ENABLE_CROWD_SIMULATE).
  * - Reuses calibration + pointInPolygon logic from resolveVenueCoordinates.
  * - 409 if venue is not calibrated.
  * - Ignores accuracy > 50 m.
@@ -970,6 +979,12 @@ router.post('/:festId/crowd/settings', authenticateJWT, requireAdmin, async (req
  * Clearly marked as simulated and auto-expiring after 60s.
  */
 router.post('/:festId/crowd/simulate', authenticateJWT, requireAdmin, async (req: AuthRequest, res) => {
+  // Disabled in production: the live map must only ever show real people.
+  // Enable explicitly for local dev/tests with ENABLE_CROWD_SIMULATE=true.
+  if (process.env.ENABLE_CROWD_SIMULATE !== 'true') {
+    return res.status(404).json({ error: 'Not found' });
+  }
+
   const festId = Number(req.params.festId);
   if (isNaN(festId)) return res.status(400).json({ error: 'Invalid festId' });
 

@@ -15,6 +15,8 @@
  * 11. Admin simulate mode generates auto-expiring presences
  */
 
+process.env.ENABLE_CROWD_SIMULATE = 'true'; // tests exercise the dev-only simulate endpoint
+
 import express from 'express';
 import http from 'http';
 import assert from 'node:assert/strict';

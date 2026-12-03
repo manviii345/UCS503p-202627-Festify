@@ -2,6 +2,8 @@
  * Live presence dots: admin calibrates to his GPS position, a student a few metres away pings,
  * and both positions arrive as map dots over Socket.IO and /crowd/people.
  */
+process.env.ENABLE_CROWD_SIMULATE = 'true'; // tests use the dev-only x/y plan-coordinate path
+
 import express from 'express';
 import http from 'http';
 import jwt from 'jsonwebtoken';

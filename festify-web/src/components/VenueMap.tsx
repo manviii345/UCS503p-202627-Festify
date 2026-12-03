@@ -6,6 +6,7 @@ import {
   gpsToPlan,
   GpsPositionSmoother,
   planDistanceToMeters,
+  haversineDistance,
 } from '../lib/geo';
 import { apiUrl, API_BASE_URL } from '../lib/config';
 
@@ -49,19 +50,6 @@ const DEFAULT_CALIBRATION_POINTS: ControlPoint[] = [
   { lat: 30.3540, lng: 76.3675, x: 80, y: 620 },   // Southwest
 ];
 
-// Walk demo waypoints simulating a festival walkthrough
-const WALK_DEMO_WAYPOINTS = [
-  { x: 500, y: -25, label: 'Outside Venue (Approaching)' },
-  { x: 500, y: 40, label: 'North Gate (Entry)' },
-  { x: 380, y: 150, label: 'Central Concourse' },
-  { x: 270, y: 200, label: 'Open Air Amphitheatre' },
-  { x: 200, y: 420, label: 'Food Court A' },
-  { x: 450, y: 420, label: 'Food Court B' },
-  { x: 710, y: 175, label: 'Indoor Auditorium' },
-  { x: 800, y: 530, label: 'Parking Concourse' },
-  { x: 500, y: 660, label: 'South Gate (Exit)' },
-];
-
 export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
   const [zones, setZones] = useState<VenueZoneData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -86,21 +74,23 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
   const [calibrationTab, setCalibrationTab] = useState<'center' | 'points'>('center');
   const [calibratePoints, setCalibratePoints] = useState<ControlPoint[]>(DEFAULT_CALIBRATION_POINTS);
   const [centerForm, setCenterForm] = useState({
-    centerLat: 30.3530,
-    centerLng: 76.3685,
-    widthMeters: 300,
-    heightMeters: 210,
+    centerLat: 30.35332,
+    centerLng: 76.36676,
+    widthMeters: 1200,
+    heightMeters: 840,
     rotationDeg: 0,
   });
   const [capturingGps, setCapturingGps] = useState(false);
+  // GPS tape-measure for the calibration scale: capture point A, walk, capture point B
+  const [measurePointA, setMeasurePointA] = useState<{ lat: number; lng: number } | null>(null);
+  const [measuredMeters, setMeasuredMeters] = useState<number | null>(null);
+  const [measuring, setMeasuring] = useState(false);
   const [calibratingSaving, setCalibratingSaving] = useState(false);
   const [calibrationFeedback, setCalibrationFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
   const [activeControlPointIndex, setActiveControlPointIndex] = useState<number | null>(null);
 
   // Real-time GPS & Location state
   const [isLocating, setIsLocating] = useState(false);
-  const [simulateMode, setSimulateMode] = useState(false);
-  const [isWalkingDemo, setIsWalkingDemo] = useState(false);
   const [geoError, setGeoError] = useState<string | null>(null);
   const [geoWarning, setGeoWarning] = useState<string | null>(null);
   const [userLocation, setUserLocation] = useState<{
@@ -131,10 +121,15 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
   const watchIdRef = useRef<number | null>(null);
   const lastServerLocateTimeRef = useRef<number>(0);
   const smootherRef = useRef<GpsPositionSmoother>(new GpsPositionSmoother(4, 50, 300));
-  const walkDemoIntervalRef = useRef<any>(null);
 
   // Pan & zoom state
   const svgRef = useRef<SVGSVGElement>(null);
+  const mapContainerRef = useRef<HTMLDivElement>(null);
+  const touchRef = useRef<{
+    mode: 'pan' | 'pinch' | null;
+    startX: number; startY: number; tx: number; ty: number;
+    startDist: number; startScale: number; anchorX: number; anchorY: number; midX: number; midY: number;
+  }>({ mode: null, startX: 0, startY: 0, tx: 0, ty: 0, startDist: 0, startScale: 1, anchorX: 0, anchorY: 0, midX: 0, midY: 0 });
   const [transform, setTransform] = useState({ x: 0, y: 0, scale: 1 });
   const dragRef = useRef<{ active: boolean; startX: number; startY: number; tx: number; ty: number }>({
     active: false, startX: 0, startY: 0, tx: 0, ty: 0,
@@ -176,8 +171,6 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
     }>;
   } | null>(null);
 
-  const [simulatingStudents, setSimulatingStudents] = useState(false);
-  const [simulateToast, setSimulateToast] = useState<string | null>(null);
 
   const fetchVenueDataRef = useRef<null | (() => void)>(null);
   const userLocationRef = useRef(userLocation);
@@ -330,12 +323,12 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
 
   useEffect(() => {
     if (!shareCrowdLocation) return;
-    if (!isLocating && !simulateMode && !isWalkingDemo) return;
+    if (!isLocating) return;
 
     sendCrowdPing();
     const interval = setInterval(sendCrowdPing, 3000);
     return () => clearInterval(interval);
-  }, [shareCrowdLocation, isLocating, simulateMode, isWalkingDemo, sendCrowdPing]);
+  }, [shareCrowdLocation, isLocating, sendCrowdPing]);
 
   const handleToggleShareCrowd = async (checked: boolean) => {
     setShareCrowdLocation(checked);
@@ -357,7 +350,7 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
         }
       }
     } else {
-      if (isLocating || simulateMode || isWalkingDemo) {
+      if (isLocating) {
         sendCrowdPing();
       }
     }
@@ -376,32 +369,6 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
       }
     };
   }, [shareCrowdLocation, festId]);
-
-  const handleSimulateStudents = async (count = 25) => {
-    setSimulatingStudents(true);
-    setSimulateToast(null);
-    const token = localStorage.getItem('festify_token');
-    if (!token) return;
-    try {
-      const res = await fetch(apiUrl(`/api/fests/${festId || 1}/crowd/simulate`), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ count }),
-      });
-      if (res.ok) {
-        setSimulateToast(`Simulated ${count} students across zones! (Expires in 60s)`);
-        await fetchCrowdData();
-        setTimeout(() => setSimulateToast(null), 4000);
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setSimulatingStudents(false);
-    }
-  };
 
   // 1. Fetch Venue Zones & Calibration
   const fetchVenueData = useCallback(() => {
@@ -460,9 +427,6 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
     return () => {
       if (watchIdRef.current !== null && navigator.geolocation) {
         navigator.geolocation.clearWatch(watchIdRef.current);
-      }
-      if (walkDemoIntervalRef.current) {
-        clearInterval(walkDemoIntervalRef.current);
       }
     };
   }, []);
@@ -542,7 +506,7 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
       window.location.hostname !== '127.0.0.1'
     ) {
       setGeoError(
-        'Insecure Context: Geolocation strictly requires HTTPS or localhost. If opening from a phone, use an HTTPS tunnel (e.g. ngrok/cloudflared) or enable Simulate Mode below.'
+        'Insecure Context: Geolocation strictly requires HTTPS or localhost. If opening from a phone, make sure you are using the secure https:// link.'
       );
       return;
     }
@@ -554,9 +518,6 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
 
     setShareCrowdLocation(true);
     try { sessionStorage.setItem('festify_share_crowd', 'true'); } catch {}
-    setSimulateMode(false);
-    setIsWalkingDemo(false);
-    if (walkDemoIntervalRef.current) clearInterval(walkDemoIntervalRef.current);
     setGeoError(null);
     setGeoWarning(null);
     setIsLocating(true);
@@ -566,11 +527,13 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
       (pos) => {
         const { latitude, longitude, accuracy } = pos.coords;
 
+        // Accuracy filter: never plot a coarse fix (>50m, e.g. a laptop Wi-Fi/IP estimate).
+        // Keep the last good fix (or keep waiting for the first one) instead of jumping the dot.
         if (accuracy > 50) {
-          setGeoWarning(`Low GPS accuracy (±${Math.round(accuracy)}m). Reading may be a coarse Wi-Fi/IP estimate.`);
-        } else {
-          setGeoWarning(null);
+          setGeoWarning(`Low GPS accuracy (±${Math.round(accuracy)}m). Reading may be a coarse Wi-Fi/IP estimate. Waiting for a precise fix - your dot was not moved.`);
+          return;
         }
+        setGeoWarning(null);
 
         let planX = 500;
         let planY = 350;
@@ -618,14 +581,14 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
       {
         enableHighAccuracy: true,
         timeout: 15000,
-        maximumAge: 1000,
+        maximumAge: 0,
       }
     );
 
     watchIdRef.current = id;
   };
 
-  // 4. Click-to-locate handler for Simulate mode or Admin Calibration
+  // 4. Click-to-locate handler for Admin Calibration
   const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
     if (!svgRef.current) return;
     const rect = svgRef.current.getBoundingClientRect();
@@ -646,21 +609,6 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
       return;
     }
 
-    if (simulateMode && !isWalkingDemo) {
-      const clampedX = Math.max(0, Math.min(MAP_W, clickX));
-      const clampedY = Math.max(0, Math.min(MAP_H, clickY));
-
-      setUserLocation({
-        x: clampedX,
-        y: clampedY,
-        accuracy: 5,
-        insideVenue: true,
-        isSimulated: true,
-        timestamp: new Date().toLocaleTimeString(),
-      });
-
-      queryLocateServer({ x: clampedX, y: clampedY, accuracy: 5 }, true);
-    }
   };
 
   // 5. Save Calibration (Admin - Center or Points)
@@ -814,6 +762,37 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
     }
   };
 
+  // GPS tape measure: capture point A, walk, capture point B, get real meters
+  const handleMeasureStep = () => {
+    if (!navigator.geolocation) {
+      alert('Geolocation not supported in this browser');
+      return;
+    }
+    setMeasuring(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setMeasuring(false);
+        if (pos.coords.accuracy > 30) {
+          alert(`GPS accuracy is only ±${Math.round(pos.coords.accuracy)}m. Move outdoors and try again for a usable measurement.`);
+          return;
+        }
+        const here = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        if (!measurePointA) {
+          setMeasurePointA(here);
+          setMeasuredMeters(null);
+        } else {
+          const d = haversineDistance(measurePointA.lat, measurePointA.lng, here.lat, here.lng);
+          setMeasuredMeters(Math.round(d));
+        }
+      },
+      (err) => {
+        alert(`Could not read GPS: ${err.message}`);
+        setMeasuring(false);
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  };
+
   // Capture current GPS position for Center form
   const handleCaptureCurrentLocationForCenter = () => {
     if (!navigator.geolocation) {
@@ -838,81 +817,133 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
     );
   };
 
-  // 6. Walk Demo Animation
-  const startWalkDemo = () => {
-    if (isLocating) toggleGpsTracking();
-    setSimulateMode(true);
-    setIsWalkingDemo(true);
-    let stepIndex = 0;
-    let t = 0;
+  // Pan & Zoom handlers (mouse + touch). transform.x/y are in viewBox units,
+  // so pixel deltas must be scaled by container-size / map-size.
+  const pxToViewBox = useCallback((dx: number, dy: number) => {
+    const el = mapContainerRef.current;
+    if (!el) return { dx, dy };
+    const rect = el.getBoundingClientRect();
+    return { dx: (dx / rect.width) * MAP_W, dy: (dy / rect.height) * MAP_H };
+  }, []);
 
-    if (walkDemoIntervalRef.current) clearInterval(walkDemoIntervalRef.current);
+  // The viewBox point currently displayed under a container pixel point
+  const viewBoxPointAt = useCallback((clientX: number, clientY: number) => {
+    const el = mapContainerRef.current;
+    if (!el) return { x: MAP_W / 2, y: MAP_H / 2 };
+    const rect = el.getBoundingClientRect();
+    return {
+      x: ((clientX - rect.left) / rect.width) * MAP_W,
+      y: ((clientY - rect.top) / rect.height) * MAP_H,
+    };
+  }, []);
 
-    walkDemoIntervalRef.current = setInterval(() => {
-      const curr = WALK_DEMO_WAYPOINTS[stepIndex];
-      const next = WALK_DEMO_WAYPOINTS[(stepIndex + 1) % WALK_DEMO_WAYPOINTS.length];
+  // Zoom keeping the given viewBox anchor point stationary on screen
+  const zoomAt = useCallback((anchorX: number, anchorY: number, factor: number) => {
+    setTransform((t) => {
+      const newScale = Math.min(4, Math.max(0.4, t.scale * factor));
+      return {
+        x: t.x + anchorX * (t.scale - newScale),
+        y: t.y + anchorY * (t.scale - newScale),
+        scale: newScale,
+      };
+    });
+  }, []);
 
-      t += 0.05;
-      if (t >= 1) {
-        t = 0;
-        stepIndex = (stepIndex + 1) % WALK_DEMO_WAYPOINTS.length;
-      }
-
-      const interpX = Math.round(curr.x + (next.x - curr.x) * t);
-      const interpY = Math.round(curr.y + (next.y - curr.y) * t);
-      const inside = interpX >= 0 && interpX <= MAP_W && interpY >= 0 && interpY <= MAP_H;
-
-      setUserLocation({
-        x: interpX,
-        y: interpY,
-        accuracy: 4,
-        insideVenue: inside,
-        isSimulated: true,
-        timestamp: new Date().toLocaleTimeString(),
-      });
-
-      queryLocateServer({ x: interpX, y: interpY, accuracy: 4 }, false);
-    }, 120);
-  };
-
-  const stopWalkDemo = () => {
-    setIsWalkingDemo(false);
-    if (walkDemoIntervalRef.current) {
-      clearInterval(walkDemoIntervalRef.current);
-      walkDemoIntervalRef.current = null;
-    }
-  };
-
-  // Pan & Zoom mouse handlers
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
       if ((e.target as Element).closest('[data-zone]')) return;
-      if (showCalibrateModal || simulateMode) return;
+      if (showCalibrateModal) return;
       dragRef.current = { active: true, startX: e.clientX, startY: e.clientY, tx: transform.x, ty: transform.y };
     },
-    [transform, showCalibrateModal, simulateMode]
+    [transform, showCalibrateModal]
   );
 
   const handleMouseMove = useCallback((e: React.MouseEvent) => {
     if (!dragRef.current.active) return;
-    setTransform((t) => ({
-      ...t,
-      x: dragRef.current.tx + (e.clientX - dragRef.current.startX),
-      y: dragRef.current.ty + (e.clientY - dragRef.current.startY),
-    }));
-  }, []);
+    const { dx, dy } = pxToViewBox(e.clientX - dragRef.current.startX, e.clientY - dragRef.current.startY);
+    setTransform((t) => ({ ...t, x: dragRef.current.tx + dx, y: dragRef.current.ty + dy }));
+  }, [pxToViewBox]);
 
   const handleMouseUp = useCallback(() => {
     dragRef.current.active = false;
   }, []);
 
-  const handleWheel = useCallback((e: React.WheelEvent) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.1 : 0.9;
-    setTransform((t) => {
-      const newScale = Math.min(4, Math.max(0.4, t.scale * factor));
-      return { ...t, scale: newScale };
-    });
+  // Wheel zoom, attached natively (non-passive) so preventDefault works and the page does not scroll
+  useEffect(() => {
+    const el = mapContainerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 0.87;
+      const anchor = viewBoxPointAt(e.clientX, e.clientY);
+      zoomAt(anchor.x, anchor.y, factor);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [viewBoxPointAt, zoomAt]);
+
+  // Touch: single-finger drag pans, two-finger pinch zooms around the midpoint
+  const handleTouchStart = useCallback(
+    (e: React.TouchEvent) => {
+      if (showCalibrateModal) return;
+      if (e.touches.length === 1) {
+        const t0 = e.touches[0];
+        touchRef.current = { mode: 'pan', startX: t0.clientX, startY: t0.clientY, tx: transform.x, ty: transform.y, startDist: 0, startScale: transform.scale, anchorX: 0, anchorY: 0, midX: 0, midY: 0 };
+      } else if (e.touches.length === 2) {
+        const [t0, t1] = [e.touches[0], e.touches[1]];
+        const midX = (t0.clientX + t1.clientX) / 2;
+        const midY = (t0.clientY + t1.clientY) / 2;
+        const anchor = viewBoxPointAt(midX, midY);
+        touchRef.current = {
+          mode: 'pinch',
+          startX: 0, startY: 0,
+          tx: transform.x, ty: transform.y,
+          startDist: Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY),
+          startScale: transform.scale,
+          anchorX: anchor.x, anchorY: anchor.y,
+          midX, midY,
+        };
+      }
+    },
+    [transform, showCalibrateModal, viewBoxPointAt]
+  );
+
+  const handleTouchMove = useCallback(
+    (e: React.TouchEvent) => {
+      const st = touchRef.current;
+      if (st.mode === 'pan' && e.touches.length === 1) {
+        const t0 = e.touches[0];
+        const { dx, dy } = pxToViewBox(t0.clientX - st.startX, t0.clientY - st.startY);
+        setTransform((t) => ({ ...t, x: st.tx + dx, y: st.ty + dy }));
+      } else if (st.mode === 'pinch' && e.touches.length === 2) {
+        const [t0, t1] = [e.touches[0], e.touches[1]];
+        const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+        if (st.startDist <= 0) return;
+        const newScale = Math.min(4, Math.max(0.4, st.startScale * (dist / st.startDist)));
+        const midX = (t0.clientX + t1.clientX) / 2;
+        const midY = (t0.clientY + t1.clientY) / 2;
+        const { dx, dy } = pxToViewBox(midX - st.midX, midY - st.midY);
+        setTransform({
+          x: st.tx + st.anchorX * (st.startScale - newScale) + dx,
+          y: st.ty + st.anchorY * (st.startScale - newScale) + dy,
+          scale: newScale,
+        });
+      }
+    },
+    [pxToViewBox]
+  );
+
+  const handleTouchEnd = useCallback((e: React.TouchEvent) => {
+    if (e.touches.length === 0) {
+      touchRef.current.mode = null;
+    } else if (e.touches.length === 1 && touchRef.current.mode === 'pinch') {
+      // Dropped from pinch to one finger: restart as pan from current state
+      const t0 = e.touches[0];
+      setTransform((t) => {
+        touchRef.current = { mode: 'pan', startX: t0.clientX, startY: t0.clientY, tx: t.x, ty: t.y, startDist: 0, startScale: t.scale, anchorX: 0, anchorY: 0, midX: 0, midY: 0 };
+        return t;
+      });
+    }
   }, []);
 
   const resetView = () => setTransform({ x: 0, y: 0, scale: 1 });
@@ -991,35 +1022,6 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
             {isLocating ? '🔴 Stop GPS' : '📍 Locate Me'}
           </button>
 
-          {/* Simulate Location Toggle */}
-          <button
-            onClick={() => {
-              setSimulateMode((v) => !v);
-              if (isLocating) toggleGpsTracking();
-              if (isWalkingDemo) stopWalkDemo();
-            }}
-            className={`px-3 py-2 font-bold text-xs rounded-xl border-2 border-[#1A1A1A] shadow-[2px_2px_0px_#1A1A1A] transition-colors ${
-              simulateMode
-                ? 'bg-[#F4C430] text-[#1A1A1A]'
-                : 'bg-[#EFE8D8] text-[#1A1A1A] hover:bg-[#F4C430]'
-            }`}
-            id="venue-simulate-btn"
-          >
-            {simulateMode ? '✓ Simulating' : '🎮 Simulate Location'}
-          </button>
-
-          {/* Walk Demo Button */}
-          <button
-            onClick={isWalkingDemo ? stopWalkDemo : startWalkDemo}
-            className={`px-3 py-2 font-bold text-xs rounded-xl border-2 border-[#1A1A1A] shadow-[2px_2px_0px_#1A1A1A] transition-colors ${
-              isWalkingDemo
-                ? 'bg-purple-600 text-white animate-pulse'
-                : 'bg-[#8B5CF6] text-white hover:bg-purple-700'
-            }`}
-            id="venue-walk-demo-btn"
-          >
-            {isWalkingDemo ? '⏹ Stop Walk' : '🚶 Walk Demo'}
-          </button>
 
           {/* Admin Calibrate Map button */}
           {isAdmin && (
@@ -1086,28 +1088,8 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
             )}
           </label>
 
-          {/* Admin Dev Simulate Students Button */}
-          {isAdmin && (
-            <button
-              onClick={() => handleSimulateStudents(25)}
-              disabled={simulatingStudents}
-              className="px-3.5 py-2 font-bold text-xs bg-indigo-100 text-indigo-950 border-2 border-[#1A1A1A] rounded-xl shadow-[2px_2px_0px_#1A1A1A] hover:bg-indigo-200 transition-colors flex items-center gap-1.5 disabled:opacity-50"
-              title="Admin Demo: Spread 25 fake attendees across zones (auto-expires in 60s)"
-              id="venue-simulate-crowd-btn"
-            >
-              👥 {simulatingStudents ? 'Simulating...' : 'Simulate 25 Students'}
-            </button>
-          )}
         </div>
       </div>
-
-      {/* Simulate Feedback Toast */}
-      {simulateToast && (
-        <div className="bg-emerald-100 border-2 border-[#1A1A1A] text-emerald-900 px-3.5 py-2 rounded-xl text-xs font-bold shadow-[2px_2px_0px_#1A1A1A] flex items-center gap-2">
-          <span>👥</span>
-          <span>{simulateToast}</span>
-        </div>
-      )}
 
       {/* Geolocation Feedback Alert */}
       {geoError && (
@@ -1181,54 +1163,6 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
         </div>
       )}
 
-      {/* Simulate Mode Banner */}
-      {simulateMode && (
-        <div className="bg-[#FEF3C7] border-2 border-[#F59E0B] text-[#92400E] px-3 py-2 rounded-xl text-xs font-bold flex flex-wrap items-center justify-between gap-2 shadow-[2px_2px_0px_#F59E0B]">
-          <span>
-            📍 <strong>Simulate Mode:</strong> {isWalkingDemo ? 'Walking path demo active...' : 'Tap anywhere on the map to place virtual position.'}
-          </span>
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-[10px] uppercase font-mono">Quick Teleport:</span>
-            <button
-              onClick={() => {
-                setUserLocation({ x: 270, y: 200, accuracy: 5, insideVenue: true, isSimulated: true, timestamp: new Date().toLocaleTimeString() });
-                queryLocateServer({ x: 270, y: 200, accuracy: 5 }, true);
-              }}
-              className="px-2 py-0.5 bg-white border border-[#92400E] rounded text-[11px] hover:bg-amber-100"
-            >
-              Amphitheatre
-            </button>
-            <button
-              onClick={() => {
-                setUserLocation({ x: 200, y: 420, accuracy: 5, insideVenue: true, isSimulated: true, timestamp: new Date().toLocaleTimeString() });
-                queryLocateServer({ x: 200, y: 420, accuracy: 5 }, true);
-              }}
-              className="px-2 py-0.5 bg-white border border-[#92400E] rounded text-[11px] hover:bg-amber-100"
-            >
-              Food Court A
-            </button>
-            <button
-              onClick={() => {
-                setUserLocation({ x: 500, y: 40, accuracy: 5, insideVenue: true, isSimulated: true, timestamp: new Date().toLocaleTimeString() });
-                queryLocateServer({ x: 500, y: 40, accuracy: 5 }, true);
-              }}
-              className="px-2 py-0.5 bg-white border border-[#92400E] rounded text-[11px] hover:bg-amber-100"
-            >
-              North Gate
-            </button>
-            <button
-              onClick={() => {
-                // Outside venue test coordinate
-                setUserLocation({ x: 500, y: -80, accuracy: 20, insideVenue: false, isSimulated: true, timestamp: new Date().toLocaleTimeString() });
-                queryLocateServer({ x: 500, y: -80, accuracy: 20 }, true);
-              }}
-              className="px-2 py-0.5 bg-red-100 border border-red-500 text-red-900 rounded text-[11px] hover:bg-red-200"
-            >
-              Outside Venue (~150m)
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Category filters */}
       <div className="flex flex-wrap gap-2" role="group" aria-label="Category filters">
@@ -1253,15 +1187,19 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
         {/* SVG Map container */}
         <div
           className={`flex-1 dashboard-card overflow-hidden relative select-none h-[520px] min-h-[480px] ${
-            simulateMode || (showCalibrateModal && activeControlPointIndex !== null)
+            showCalibrateModal && activeControlPointIndex !== null
               ? 'cursor-crosshair'
               : 'cursor-grab active:cursor-grabbing'
           }`}
+          ref={mapContainerRef}
+          style={{ touchAction: 'none' }}
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
           onMouseLeave={handleMouseUp}
-          onWheel={handleWheel}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
         >
           {loading && (
             <div className="absolute inset-0 flex items-center justify-center">
@@ -1653,7 +1591,7 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
                       fontFamily="Fredoka, sans-serif"
                       fill="#FFFFFF"
                     >
-                      {userLocation.isSimulated ? '🎮 YOU (SIM)' : '📍 YOU ARE HERE'}
+                      '📍 YOU ARE HERE'
                     </text>
                   </g>
                 )}
@@ -1686,15 +1624,25 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
                   .filter((p) => p.userId !== myUserId)
                   .map((p) => {
                     const isAdm = p.role === 'ADMIN';
-                    const color = isAdm ? '#EA580C' : '#16A34A';
-                    const label = isAdm ? 'ADMIN' : p.name;
+                    const baseLabel = isAdm ? 'ADMIN' : p.name;
+                    // Out-of-bounds handling: never render a dot off the map. Clamp to the
+                    // nearest edge and flag it so a bad device fix reads as "off map", not as
+                    // a wrong position floating outside the venue.
+                    const pInside = p.x >= 0 && p.x <= MAP_W && p.y >= 0 && p.y <= MAP_H;
+                    const px = Math.max(10, Math.min(MAP_W - 10, p.x));
+                    const py = Math.max(10, Math.min(MAP_H - 10, p.y));
+                    const color = pInside ? (isAdm ? '#EA580C' : '#16A34A') : '#F97316';
+                    const label = pInside
+                      ? (baseLabel.length > 10 ? baseLabel.slice(0, 10) : baseLabel)
+                      : `${baseLabel.length > 7 ? baseLabel.slice(0, 7) : baseLabel} (off map)`;
+                    const labelWidth = pInside ? 68 : 96;
                     return (
-                      <g key={`person-${p.userId}`} transform={`translate(${p.x}, ${p.y})`} style={{ pointerEvents: 'none' }}>
+                      <g key={`person-${p.userId}`} transform={`translate(${px}, ${py})`} style={{ pointerEvents: 'none' }}>
                         <circle cx={0} cy={0} r={16} fill={color} opacity={0.3} className="animate-ping" />
-                        <circle cx={0} cy={0} r={9} fill={color} stroke="#FFFFFF" strokeWidth={3} filter="url(#shadow)" />
-                        <rect x={-34} y={-34} width={68} height={17} rx={6} fill="#1A1A1A" opacity={0.9} />
+                        <circle cx={0} cy={0} r={9} fill={color} stroke="#FFFFFF" strokeWidth={3} strokeDasharray={pInside ? undefined : '3 2'} filter="url(#shadow)" />
+                        <rect x={-labelWidth / 2} y={-34} width={labelWidth} height={17} rx={6} fill="#1A1A1A" opacity={0.9} />
                         <text x={0} y={-22} textAnchor="middle" fontSize={9} fontWeight="bold" fill="#FFFFFF">
-                          {label.length > 10 ? label.slice(0, 10) : label}
+                          {label}
                         </text>
                       </g>
                     );
@@ -1741,14 +1689,14 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
           {/* Zoom controls overlay */}
           <div className="absolute bottom-3 right-3 flex flex-col gap-1">
             <button
-              onClick={() => setTransform((t) => ({ ...t, scale: Math.min(4, t.scale * 1.2) }))}
+              onClick={() => zoomAt(MAP_W / 2, MAP_H / 2, 1.2)}
               className="w-8 h-8 bg-[#F7F2E7] border-2 border-[#1A1A1A] rounded-lg text-sm font-black hover:bg-[#F4C430] transition-colors flex items-center justify-center shadow"
               id="venue-zoom-in"
             >
               +
             </button>
             <button
-              onClick={() => setTransform((t) => ({ ...t, scale: Math.max(0.4, t.scale * 0.83) }))}
+              onClick={() => zoomAt(MAP_W / 2, MAP_H / 2, 0.83)}
               className="w-8 h-8 bg-[#F7F2E7] border-2 border-[#1A1A1A] rounded-lg text-sm font-black hover:bg-[#F4C430] transition-colors flex items-center justify-center shadow"
               id="venue-zoom-out"
             >
@@ -1764,15 +1712,8 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
                   <span className="w-2 h-2 rounded-full bg-blue-400 animate-ping" />
                   Live GPS (±{userLocation?.accuracy ? Math.round(userLocation.accuracy) : 0}m)
                 </span>
-              ) : isWalkingDemo ? (
-                <span className="flex items-center gap-1.5 text-purple-300">
-                  <span className="w-2 h-2 rounded-full bg-purple-400 animate-ping" />
-                  Walking Path Simulation Active
-                </span>
-              ) : simulateMode ? (
-                <span className="text-amber-300">🎮 Simulation: Click map to place location</span>
               ) : (
-                <span>Drag to pan · Scroll to zoom · Click zone for details</span>
+                <span>Drag to pan · Scroll or pinch to zoom · Click zone for details</span>
               )}
             </div>
           )}
@@ -1825,7 +1766,7 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
                   <span className={`w-2 h-2 rounded-full animate-pulse ${
                     userLocation.insideVenue ? 'bg-blue-600' : 'bg-orange-600'
                   }`} />
-                  Your Location {userLocation.isSimulated && '(Simulated)'}
+                  Your Location
                 </span>
                 <span className="text-[10px] font-bold text-blue-900 bg-blue-200/70 px-2 py-0.5 rounded-full">
                   ±{Math.round(userLocation.accuracy)}m accuracy
@@ -2093,17 +2034,17 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
                   <button
                     onClick={() =>
                       setCenterForm({
-                        centerLat: 30.3530,
-                        centerLng: 76.3685,
-                        widthMeters: 300,
-                        heightMeters: 210,
+                        centerLat: 30.35332,
+                        centerLng: 76.36676,
+                        widthMeters: 1200,
+                        heightMeters: 840,
                         rotationDeg: 0,
                       })
                     }
                     className="px-2.5 py-1.5 bg-white text-indigo-900 border border-indigo-300 font-bold text-xs rounded-lg hover:bg-indigo-100"
-                    title="Thapar University campus coordinates"
+                    title="Real distances measured from Google Maps: OAT amphitheatre to Thapar University Auditorium is about 850m"
                   >
-                    🏫 Patiala Campus Preset
+                    🏫 Thapar Campus Preset (real scale)
                   </button>
                 </div>
               </div>
@@ -2160,6 +2101,71 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
                     className="w-full border border-[#1A1A1A]/30 rounded-lg px-2.5 py-1.5 text-xs font-mono"
                     id="venue-cal-rotation"
                   />
+                </div>
+              </div>
+
+              {/* Live scale readout: the admin must see what their meters mean on the plan */}
+              <div className="mt-3 p-3 bg-white rounded-xl border border-indigo-200 text-[11px] text-indigo-900">
+                <span className="font-bold">Map scale:</span> 1 meter = {(1000 / Math.max(1, centerForm.widthMeters)).toFixed(2)} map units
+                · two people 10m apart show {Math.round(10 * (1000 / Math.max(1, centerForm.widthMeters)))} units apart
+                · the whole map covers {centerForm.widthMeters}m x {centerForm.heightMeters}m.
+                {(centerForm.widthMeters < 100 || centerForm.heightMeters < 100) && (
+                  <span className="block mt-1 font-bold text-orange-700">
+                    ⚠️ Under 100m is a single-building scale. A campus fest (OAT to Auditorium) is about 850m across - small values compress real distances and scatter dots into wrong zones.
+                  </span>
+                )}
+                <span className="block mt-1 text-indigo-700">
+                  Tip: measure the real venue on Google Maps (right-click → Measure distance) or use the GPS tape below.
+                </span>
+              </div>
+
+              {/* GPS tape measure */}
+              <div className="mt-2 p-3 bg-white rounded-xl border border-indigo-200">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={handleMeasureStep}
+                    disabled={measuring}
+                    className="px-3 py-1.5 bg-[#10B981] text-white font-bold text-xs rounded-lg hover:bg-[#059669] transition-colors shadow disabled:opacity-50"
+                    id="venue-gps-measure-btn"
+                  >
+                    {measuring
+                      ? '📡 Reading GPS...'
+                      : measurePointA
+                        ? '📏 Capture point B'
+                        : '📏 Measure real distance with GPS'}
+                  </button>
+                  {measurePointA && measuredMeters === null && (
+                    <span className="text-[11px] text-emerald-800 font-semibold">
+                      Point A saved. Walk to the other end, then tap “Capture point B”.
+                    </span>
+                  )}
+                  {measuredMeters !== null && (
+                    <span className="text-[11px] font-bold text-emerald-800">
+                      Measured: {measuredMeters}m
+                    </span>
+                  )}
+                  {measuredMeters !== null && (
+                    <>
+                      <button
+                        onClick={() => setCenterForm((f) => ({ ...f, widthMeters: measuredMeters }))}
+                        className="px-2.5 py-1 bg-indigo-100 text-indigo-900 border border-indigo-300 font-bold text-[11px] rounded-lg hover:bg-indigo-200"
+                      >
+                        Use as Width
+                      </button>
+                      <button
+                        onClick={() => setCenterForm((f) => ({ ...f, heightMeters: measuredMeters }))}
+                        className="px-2.5 py-1 bg-indigo-100 text-indigo-900 border border-indigo-300 font-bold text-[11px] rounded-lg hover:bg-indigo-200"
+                      >
+                        Use as Height
+                      </button>
+                      <button
+                        onClick={() => { setMeasurePointA(null); setMeasuredMeters(null); }}
+                        className="px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50 rounded-lg"
+                      >
+                        Reset
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
 

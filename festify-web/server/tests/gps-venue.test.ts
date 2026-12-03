@@ -15,6 +15,8 @@
  *    - Far outside venue returns insideVenue=false and zone=null
  */
 
+process.env.ENABLE_CROWD_SIMULATE = 'true'; // tests use the dev-only x/y plan-coordinate path
+
 import express from 'express';
 import http from 'http';
 import assert from 'node:assert/strict';

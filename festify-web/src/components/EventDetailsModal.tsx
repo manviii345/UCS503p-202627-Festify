@@ -122,6 +122,13 @@ export default function EventDetailsModal({ event, isOpen, onClose, onRegistered
               </p>
             </div>
 
+            {event.mapImage && (
+              <div className="mb-6">
+                <h4 className="text-[10px] font-black text-[#1A1A1A]/50 uppercase tracking-widest mb-2">Event Map</h4>
+                <img src={event.mapImage} alt={`${event.name} map`} className="w-full max-h-80 object-contain rounded-xl border-2 border-[#1A1A1A] bg-white shadow-[3px_3px_0px_#1A1A1A]" />
+              </div>
+            )}
+
             {statusMsg && (
               <div className={`p-4 mb-6 rounded-xl border-2 border-[#1A1A1A] text-xs font-bold ${
                 statusMsg.type === 'success' ? 'bg-[#D1FAE5] text-[#065F46]' : 'bg-[#FEE2E2] text-[#991B1B]'

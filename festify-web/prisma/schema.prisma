@@ -50,6 +50,7 @@ model Event {
   name                 String
   description          String
   image                String?
+  mapImage             String?
   category             String
   date                 String
   startTime            String

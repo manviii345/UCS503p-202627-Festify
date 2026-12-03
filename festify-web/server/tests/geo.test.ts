@@ -1,3 +1,5 @@
+process.env.ENABLE_CROWD_SIMULATE = 'true'; // tests use the dev-only x/y plan-coordinate path
+
 import assert from 'node:assert/strict';
 import {
   computeCalibration,
@@ -160,6 +162,46 @@ test('Center-based calibration round trip (lat/lng -> x/y -> lat/lng) within 0.5
   // Corner control points generation
   const corners = generateCornerControlPoints(cal);
   assert.equal(corners.length, 4, 'Should generate 4 corner control points');
+});
+
+// ── Test 8: Projection locality - people in the same room project close together ──
+test('Two GPS fixes 2m apart project within a few plan units of each other', () => {
+  const cal = computeCenterCalibration({
+    centerLat: 30.3530,
+    centerLng: 76.3685,
+    widthMeters: 300,
+    heightMeters: 210,
+  });
+
+  // Two people standing in the same room, ~2m apart north/south
+  const a = gpsToPlan(30.3530, 76.3685, cal);
+  const b = gpsToPlan(30.3530 + 2 / 110540, 76.3685, cal);
+  const planDist = Math.hypot(a.x - b.x, a.y - b.y);
+
+  // ~2m real distance must be ~2m * scale in plan units, and never hundreds of units
+  assert.ok(Math.abs(planDist - 2 * cal.scale) < 0.5, `2m apart should be ~${2 * cal.scale} plan units, got ${planDist}`);
+  assert.ok(planDist < 20, `Same-room fixes projected ${planDist} units apart - projection is broken`);
+});
+
+// ── Test 9: A coarse laptop Wi-Fi/IP fix lands far outside venue bounds and is flagged ──
+test('Coarse Wi-Fi/IP fix far from venue projects outside map bounds (flagged, not trusted)', () => {
+  const cal = computeCenterCalibration({
+    centerLat: 30.3530,
+    centerLng: 76.3685,
+    widthMeters: 300,
+    heightMeters: 210,
+  });
+
+  // A laptop Wi-Fi/IP estimate can be hundreds of meters to kilometres off.
+  // Simulate a fix ~2km north of the venue (lat + 0.02 deg).
+  const coarse = gpsToPlan(30.3530 + 0.02, 76.3685, cal);
+  const inside = coarse.x >= 0 && coarse.x <= 1000 && coarse.y >= 0 && coarse.y <= 700;
+  assert.equal(inside, false, `A fix 2km away must project OUTSIDE the map, got (${coarse.x}, ${coarse.y})`);
+
+  // A real fix at the venue centre must be inside
+  const good = gpsToPlan(30.3530, 76.3685, cal);
+  const goodInside = good.x >= 0 && good.x <= 1000 && good.y >= 0 && good.y <= 700;
+  assert.equal(goodInside, true, 'Centre fix must project inside the map');
 });
 
 console.log(`\n──────────────────────────────────────────────────`);

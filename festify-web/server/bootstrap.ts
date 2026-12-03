@@ -11,6 +11,15 @@ async function main() {
 
   const prisma = new PrismaClient();
 
+  // Remove leftover simulated students from the retired admin demo tool.
+  const simUsers = await prisma.user.findMany({ where: { username: { startsWith: 'sim_student_' } }, select: { id: true } });
+  if (simUsers.length > 0) {
+    const ids = simUsers.map((u) => u.id);
+    await prisma.crowdPresence.deleteMany({ where: { userId: { in: ids } } });
+    await prisma.user.deleteMany({ where: { id: { in: ids } } });
+    console.log(`Removed ${ids.length} simulated student account(s)`);
+  }
+
   // Optional demo data (local/demo only): DEMO_SEED=true on an empty database.
   if (process.env.DEMO_SEED === 'true' && (await prisma.user.count()) === 0) {
     console.log('DEMO_SEED=true and empty database, seeding demo data...');

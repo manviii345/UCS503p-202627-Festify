@@ -4,6 +4,7 @@ export interface EventInput {
   name?: any; description?: any; image?: any; category?: any; date?: any;
   startTime?: any; endTime?: any; venue?: any; maxParticipants?: any;
   registrationDeadline?: any; rules?: any; prizes?: any; contact?: any; zoneId?: any;
+  mapImage?: any;
 }
 
 export const MAX_CAPACITY = 100000;
@@ -86,6 +87,22 @@ export function validateEvent(
   }
   if (data.image && !/^https?:\/\/\S+$/i.test(data.image)) {
     return { error: 'image must be a valid http(s) URL' };
+  }
+
+  // Optional per-event map: uploaded image (data URL) or http(s) URL, up to ~2.5 MB.
+  if ((body as any).mapImage !== undefined) {
+    const v = (body as any).mapImage;
+    if (v === null || v === '') {
+      data.mapImage = null;
+    } else if (typeof v !== 'string') {
+      return { error: 'mapImage must be text' };
+    } else if (v.length > 3500000) {
+      return { error: 'mapImage must be smaller than about 2.5 MB' };
+    } else if (!/^(data:image\/(png|jpe?g|webp|gif);base64,|https?:\/\/\S+$)/i.test(v)) {
+      return { error: 'mapImage must be an image file or a valid http(s) URL' };
+    } else {
+      data.mapImage = v;
+    }
   }
   if (data.name !== undefined && data.name !== null && data.name.length < 3) {
     return { error: 'name must be at least 3 characters' };

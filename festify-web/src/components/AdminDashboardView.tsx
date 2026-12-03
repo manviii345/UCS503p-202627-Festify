@@ -92,10 +92,9 @@ export default function AdminDashboardView({ onBackToLanding }: { onBackToLandin
   const [aiDrafting, setAiDrafting] = useState(false);
 
   const [showCreateEventModal, setShowCreateEventModal] = useState(false);
+  const [editingEvent, setEditingEvent] = useState<any | null>(null);
   const [showCreateUserModal, setShowCreateUserModal] = useState(false);
   const [crowdTelemetry, setCrowdTelemetry] = useState<CrowdTelemetryData | null>(null);
-  const [isSimulatingCrowd, setIsSimulatingCrowd] = useState(false);
-  const [crowdFeedback, setCrowdFeedback] = useState<string | null>(null);
 
   const fetchCrowdTelemetry = useCallback(async () => {
     const token = localStorage.getItem('festify_token');
@@ -135,32 +134,6 @@ export default function AdminDashboardView({ onBackToLanding }: { onBackToLandin
       };
     } catch {}
   }, [adminFestId, fetchCrowdTelemetry]);
-
-  const handleSimulateStudents = async (count = 25) => {
-    setIsSimulatingCrowd(true);
-    setCrowdFeedback(null);
-    const token = localStorage.getItem('festify_token');
-    if (!token) return;
-    try {
-      const res = await fetch(`/api/fests/${adminFestId}/crowd/simulate`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ count }),
-      });
-      if (res.ok) {
-        setCrowdFeedback(`Simulated ${count} students across zones! (Auto-expires in 60s)`);
-        await fetchCrowdTelemetry();
-        setTimeout(() => setCrowdFeedback(null), 4500);
-      }
-    } catch (err) {
-      console.error('Failed to simulate crowd:', err);
-    } finally {
-      setIsSimulatingCrowd(false);
-    }
-  };
 
   const [stats, setStats] = useState<AdminStats>({
     totalRegistrations: 0,
@@ -480,7 +453,7 @@ export default function AdminDashboardView({ onBackToLanding }: { onBackToLandin
 
                 <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
                   <button
-                    onClick={() => setShowCreateEventModal(true)}
+                    onClick={() => { setEditingEvent(null); setShowCreateEventModal(true); }}
                     className="px-5 py-2.5 bg-[#1E1E1E] text-white text-xs font-bold rounded-xl border border-white/30 hover:bg-white hover:text-[#1A1A1A] transition-colors"
                   >
                     + Create Event
@@ -557,14 +530,6 @@ export default function AdminDashboardView({ onBackToLanding }: { onBackToLandin
 
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={() => handleSimulateStudents(25)}
-                    disabled={isSimulatingCrowd}
-                    className="px-3.5 py-2 bg-[#F4C430] hover:bg-[#E5B520] text-[#1A1A1A] font-bold text-xs rounded-xl border border-[#1A1A1A] shadow-[2px_2px_0px_#1A1A1A] transition-all flex items-center gap-1.5 disabled:opacity-50"
-                    title="Simulate 25 students spread across zones (auto-expires in 60s)"
-                  >
-                    👥 {isSimulatingCrowd ? 'Simulating...' : 'Simulate 25 Students'}
-                  </button>
-                  <button
                     onClick={() => setActiveSidebarTab('venue')}
                     className="px-3.5 py-2 bg-[#1E1E1E] hover:bg-[#333333] text-white font-bold text-xs rounded-xl border border-[#1A1A1A] shadow-[2px_2px_0px_#1A1A1A] transition-all flex items-center gap-1.5"
                   >
@@ -572,13 +537,6 @@ export default function AdminDashboardView({ onBackToLanding }: { onBackToLandin
                   </button>
                 </div>
               </div>
-
-              {crowdFeedback && (
-                <div className="p-3 mb-4 rounded-xl bg-emerald-100 border border-emerald-400 text-emerald-900 font-bold text-xs flex items-center gap-2">
-                  <span>✅</span>
-                  <span>{crowdFeedback}</span>
-                </div>
-              )}
 
               {/* Summary metrics strip */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
@@ -612,7 +570,7 @@ export default function AdminDashboardView({ onBackToLanding }: { onBackToLandin
                 </div>
                 {!crowdTelemetry || crowdTelemetry.zones.length === 0 ? (
                   <div className="p-6 text-center text-xs font-bold text-[#1A1A1A]/50 border-2 border-dashed border-[#1A1A1A]/10 rounded-xl">
-                    No active crowd data or zones yet. Tap "Simulate 25 Students" to demo real-time density!
+                    No live crowd data yet. Students appear here once they open the map and allow location sharing.
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -713,7 +671,7 @@ export default function AdminDashboardView({ onBackToLanding }: { onBackToLandin
                 + Add Account
               </button>
               <button
-                onClick={() => setShowCreateEventModal(true)}
+                onClick={() => { setEditingEvent(null); setShowCreateEventModal(true); }}
                 className="px-4 py-2 bg-[#1E1E1E] text-white font-bold text-xs rounded-xl border border-[#1A1A1A] shadow-[2px_2px_0px_#1A1A1A] hover:bg-[#F06E38] transition-colors"
               >
                 + Create Event
@@ -743,6 +701,12 @@ export default function AdminDashboardView({ onBackToLanding }: { onBackToLandin
                     </div>
 
                     <div className="flex gap-2">
+                      <button
+                        onClick={() => { setEditingEvent(ev); setShowCreateEventModal(true); }}
+                        className="px-3 py-1 rounded-full text-xs font-bold border border-[#1A1A1A] bg-[#F4C430] hover:bg-[#E5B520] text-[#1A1A1A]"
+                      >
+                        Edit
+                      </button>
                       <button 
                         onClick={async () => {
                           if (confirm('Delete this event?')) {
@@ -935,8 +899,9 @@ export default function AdminDashboardView({ onBackToLanding }: { onBackToLandin
       <CreateUserModal isOpen={showCreateUserModal} onClose={() => setShowCreateUserModal(false)} />
       <CreateEventModal 
         isOpen={showCreateEventModal} 
-        onClose={() => setShowCreateEventModal(false)}
+        onClose={() => { setShowCreateEventModal(false); setEditingEvent(null); }}
         onSuccess={fetchAdminStats}
+        event={editingEvent}
       />
     </div>
   );
