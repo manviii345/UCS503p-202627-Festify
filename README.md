@@ -52,3 +52,7 @@ Tests run against PostgreSQL, so `DATABASE_URL` must be set.
 ## Project documents
 
 `project-proposal/` has the proposal, `project-report-final/` has the final report (PDF and DOCX) and the final presentation.
+- Final report: `project-report-final/Festify project final report.pdf` (DOCX copy in the same folder)
+- Final presentation: `project-report-final/Festify final PPT.pptx`
+- Proposal: `project-proposal/main.pdf` (LaTeX source in `project-proposal/main.tex`)
+- Diagrams (use case, DFD, activity, sequence and class diagrams): `project-report-prototype-stage/SOFTWARE ENGINEERING.pdf`
