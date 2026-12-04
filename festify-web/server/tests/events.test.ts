@@ -1,11 +1,4 @@
-/**
- * Event Management & Tenant Security — Integration Test
- *
- * Tests:
- *   1. Admin A can create an event under their fest (festId / createdById = Admin A).
- *   2. Admin A can update and delete their own event.
- *   3. CROSS-TENANT SECURITY CHECK: Admin B attempting PUT or DELETE on Admin A's event MUST be rejected with HTTP 403 Forbidden.
- */
+// Event Management & Tenant Security — Integration Test
 
 import express from 'express';
 import http from 'http';
@@ -82,7 +75,7 @@ async function runTests() {
   }
 
   try {
-    // ─── Setup Admin A & Admin B Accounts ──────────────────────────────────
+    // Setup Admin A & Admin B Accounts
     const adminA = await prisma.user.upsert({
       where: { username: 'evt_admin_a' },
       update: {},
@@ -97,7 +90,7 @@ async function runTests() {
     });
     const tokenB = jwt.sign({ id: adminB.id, username: adminB.username, role: adminB.role }, JWT_SECRET);
 
-    // ─── Create Event for Admin A ──────────────────────────────────────────
+    // Create Event for Admin A
     const createRes = await post(
       '/admin/events',
       {
@@ -116,7 +109,7 @@ async function runTests() {
     const eventA = await createRes.json();
     assert(createRes.status === 201 && eventA.createdById === adminA.id, 'Admin A created event under their fest');
 
-    // ─── Test 1: Admin A can update their own event ───────────────────────
+    // Test 1: Admin A can update their own event
     const updateResA = await put(
       `/admin/events/${eventA.id}`,
       { name: 'Admin A Concert (Updated Title)' },
@@ -124,7 +117,7 @@ async function runTests() {
     );
     assert(updateResA.status === 200, 'Admin A successfully updated their own event');
 
-    // ─── Test 2: CROSS-TENANT SECURITY: Admin B CANNOT update Admin A's event ─
+    // Test 2: CROSS-TENANT SECURITY: Admin B CANNOT update Admin A's event
     const updateResB = await put(
       `/admin/events/${eventA.id}`,
       { name: 'Hacked Title by Admin B' },
@@ -136,7 +129,7 @@ async function runTests() {
       'CROSS-TENANT WRITE PREVENTED: Admin B is REJECTED (403 Forbidden) when attempting PUT on Admin A event'
     );
 
-    // ─── Test 3: CROSS-TENANT SECURITY: Admin B CANNOT delete Admin A's event ─
+    // Test 3: CROSS-TENANT SECURITY: Admin B CANNOT delete Admin A's event
     const delResB = await del(`/admin/events/${eventA.id}`, tokenB);
     const delDataB = await delResB.json();
     assert(
@@ -144,7 +137,7 @@ async function runTests() {
       'CROSS-TENANT WRITE PREVENTED: Admin B is REJECTED (403 Forbidden) when attempting DELETE on Admin A event'
     );
 
-    // ─── Test 4: Admin A can delete their own event ────────────────────────
+    // Test 4: Admin A can delete their own event
     const delResA = await del(`/admin/events/${eventA.id}`, tokenA);
     assert(delResA.status === 200, 'Admin A successfully deleted their own event');
 

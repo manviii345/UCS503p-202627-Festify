@@ -1,16 +1,3 @@
-/**
- * Phase 4 Integration Tests — Crowd Density & Gate Telemetry
- *
- * Assertions:
- *  1.  GET /api/fests/:festId/density — returns correct structure (public, no auth)
- *  2.  POST checkin → totalCheckedIn increments in density response
- *  3.  GateLog DB record exists after check-in
- *  4.  GET /density/history/:zoneId — cross-tenant admin gets 403
- *  5.  GET /density/history/:zoneId — owner gets 200 with snapshots array
- *  6.  POST /density/snapshot — cross-tenant admin gets 403
- *  7.  POST /density/snapshot — owner creates snapshots (201)
- *  8.  Snapshot history grows after second call
- */
 
 import express from 'express';
 import http from 'http';
@@ -23,7 +10,7 @@ import densityRoutes from '../routes/density.js';
 const prisma = new PrismaClient();
 const JWT_SECRET = process.env.JWT_SECRET || 'supersecret';
 
-// ─── Minimal test server ────────────────────────────────────────────────────
+// Minimal test server
 const app = express();
 app.use(express.json());
 app.use('/api', eventRoutes);
@@ -43,7 +30,7 @@ function req(method: string, path: string, body?: object, token?: string) {
   });
 }
 
-// ─── State ───────────────────────────────────────────────────────────────────
+// State
 let adminToken = '';
 let otherAdminToken = '';
 let studentToken = '';
@@ -157,7 +144,7 @@ async function teardown() {
   await prisma.$disconnect();
 }
 
-// ─── Tests ────────────────────────────────────────────────────────────────────
+// Tests
 async function runTests() {
   // Start server on random port
   await new Promise<void>((resolve) => {
@@ -184,7 +171,7 @@ async function runTests() {
 
   await setup();
 
-  // ── 1. GET /density — public, correct structure ───────────────────────────
+  // GET /density - public, correct structure
   {
     const r = await req('GET', `/api/fests/${festId}/density`);
     const d = await r.json() as any;
@@ -195,7 +182,7 @@ async function runTests() {
     );
   }
 
-  // ── 2. Check-in increments totalCheckedIn ────────────────────────────────
+  // Check-in increments totalCheckedIn
   {
     const before = await (await req('GET', `/api/fests/${festId}/density`)).json() as any;
     const beforeCount: number = before.totalCheckedIn ?? 0;
@@ -215,40 +202,40 @@ async function runTests() {
     );
   }
 
-  // ── 3. GateLog DB record exists ───────────────────────────────────────────
+  // GateLog DB record exists
   {
     await new Promise((r) => setTimeout(r, 300));
     const logCount = await prisma.gateLog.count({ where: { eventId } });
     assert(logCount >= 1, 'GateLog row written to DB after check-in', `count=${logCount}`);
   }
 
-  // ── 4. Cross-tenant admin → 403 on density history ───────────────────────
+  // Cross-tenant admin → 403 on density history
   {
     const r = await req('GET', `/api/fests/${festId}/density/history/${zoneId}`, undefined, otherAdminToken);
     assert(r.status === 403, 'GET /density/history — cross-tenant admin gets 403', `status=${r.status}`);
   }
 
-  // ── 5. Owner gets density history ─────────────────────────────────────────
+  // Owner gets density history
   {
     const r = await req('GET', `/api/fests/${festId}/density/history/${zoneId}`, undefined, adminToken);
     const d = await r.json() as any;
     assert(r.status === 200 && Array.isArray(d.snapshots), 'GET /density/history — owner gets 200 with snapshots[]', JSON.stringify(d));
   }
 
-  // ── 6. Cross-tenant admin → 403 on snapshot ──────────────────────────────
+  // Cross-tenant admin → 403 on snapshot
   {
     const r = await req('POST', `/api/fests/${festId}/density/snapshot`, {}, otherAdminToken);
     assert(r.status === 403, 'POST /density/snapshot — cross-tenant admin gets 403', `status=${r.status}`);
   }
 
-  // ── 7. Owner creates snapshot ─────────────────────────────────────────────
+  // Owner creates snapshot
   {
     const r = await req('POST', `/api/fests/${festId}/density/snapshot`, {}, adminToken);
     const d = await r.json() as any;
     assert(r.status === 201 && typeof d.created === 'number', 'POST /density/snapshot — owner gets 201 with created count', JSON.stringify(d));
   }
 
-  // ── 8. Snapshot history grows after 2nd call ──────────────────────────────
+  // Snapshot history grows after 2nd call
   {
     await req('POST', `/api/fests/${festId}/density/snapshot`, {}, adminToken);
     const histRes = await req('GET', `/api/fests/${festId}/density/history/${zoneId}`, undefined, adminToken);
@@ -260,7 +247,7 @@ async function runTests() {
     );
   }
 
-  // ─── Summary ──────────────────────────────────────────────────────────────
+  // Summary
   console.log(`\nResults: ${passed} passed, ${failed} failed out of ${passed + failed} tests`);
   if (failed === 0) {
     console.log('🎉 All Phase 4 crowd density tests passed!');
@@ -271,7 +258,7 @@ async function runTests() {
   return failed;
 }
 
-// ─── Entry ────────────────────────────────────────────────────────────────────
+// Entry
 const failCount = await runTests();
 await teardown();
 server!.close();

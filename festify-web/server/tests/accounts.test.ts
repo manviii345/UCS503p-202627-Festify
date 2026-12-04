@@ -1,4 +1,4 @@
-/** Admin-only account creation + security middleware basics. */
+// Admin-only account creation + security middleware basics.
 import express from 'express';
 import http from 'http';
 import jwt from 'jsonwebtoken';

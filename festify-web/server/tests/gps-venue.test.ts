@@ -1,19 +1,4 @@
-/**
- * GPS & Calibration Integration Tests
- *
- * Covers:
- * 1. Calibration endpoint:
- *    - Admin owner OK (200)
- *    - Other admin 403
- *    - Student 403
- *    - Invalid input 400 (fewer than 3 points, collinear, out of bounds lat/lng)
- *    - GET calibration (200 when calibrated, 404 when not)
- * 2. Locate with lat/lng:
- *    - No calibration returns 409
- *    - Inside a zone returns matched zone & insideVenue=true
- *    - Near a landmark returns nearestLandmark & distanceMeters
- *    - Far outside venue returns insideVenue=false and zone=null
- */
+// GPS & Calibration Integration Tests
 
 process.env.ENABLE_CROWD_SIMULATE = 'true'; // tests use the dev-only x/y plan-coordinate path
 
@@ -124,7 +109,7 @@ async function runTests() {
     }
   }
 
-  // ── Reference Control Points for Fest A ─────────────────────────────────────
+  // Reference Control Points for Fest A
   // Coordinates mapping campus 1000x700
   const validPoints: ControlPoint[] = [
     { lat: 28.6130, lng: 77.2090, x: 100, y: 100 },
@@ -134,7 +119,7 @@ async function runTests() {
   ];
   const calExpected = computeCalibration(validPoints);
 
-  // ── Seed a test zone and a test landmark for Fest A ────────────────────────
+  // Seed a test zone and a test landmark for Fest A
   await prisma.venueZone.create({
     data: {
       name: 'Main Stage Ground',
@@ -155,7 +140,7 @@ async function runTests() {
     },
   });
 
-  // ── Test 1: Locate before calibration returns 409 ──────────────────────────
+  // Test 1: Locate before calibration returns 409
   await test('POST /venue/locate with lat/lng returns 409 when no calibration exists', async () => {
     const r = await req(port, 'POST', `/api/fests/${FEST_A}/venue/locate`, {
       lat: 28.6135,
@@ -165,7 +150,7 @@ async function runTests() {
     assert.match(r.body.error, /calibrated/i);
   });
 
-  // ── Test 2: Calibration endpoint - Student 403 ─────────────────────────────
+  // Test 2: Calibration endpoint - Student 403
   await test('POST /venue/calibration — student rejected with 403', async () => {
     const r = await req(
       port,
@@ -177,7 +162,7 @@ async function runTests() {
     assert.equal(r.status, 403, `Expected 403, got ${r.status}`);
   });
 
-  // ── Test 3: Calibration endpoint - Other Admin 403 ─────────────────────────
+  // Test 3: Calibration endpoint - Other Admin 403
   await test('POST /venue/calibration — other admin rejected with 403', async () => {
     const r = await req(
       port,
@@ -189,7 +174,7 @@ async function runTests() {
     assert.equal(r.status, 403, `Expected 403, got ${r.status}`);
   });
 
-  // ── Test 4: Calibration endpoint - Invalid input 400 (collinear) ───────────
+  // Test 4: Calibration endpoint - Invalid input 400 (collinear)
   await test('POST /venue/calibration — collinear points rejected with 400', async () => {
     const collinear = [
       { lat: 28.6100, lng: 77.2000, x: 100, y: 100 },
@@ -207,7 +192,7 @@ async function runTests() {
     assert.match(r.body.error, /collinear/i);
   });
 
-  // ── Test 5: Calibration endpoint - Invalid input 400 (< 3 points) ─────────
+  // Test 5: Calibration endpoint - Invalid input 400 (< 3 points)
   await test('POST /venue/calibration — less than 3 points rejected with 400', async () => {
     const r = await req(
       port,
@@ -219,7 +204,7 @@ async function runTests() {
     assert.equal(r.status, 400, `Expected 400, got ${r.status}`);
   });
 
-  // ── Test 6: Calibration endpoint - Admin Owner OK ──────────────────────────
+  // Test 6: Calibration endpoint - Admin Owner OK
   await test('POST /venue/calibration — admin owner succeeds (200/201)', async () => {
     const r = await req(
       port,
@@ -234,7 +219,7 @@ async function runTests() {
     assert.ok(r.body.transform, 'Expected transform parameters in response');
   });
 
-  // ── Test 7: GET /venue/calibration ─────────────────────────────────────────
+  // Test 7: GET /venue/calibration
   await test('GET /venue/calibration returns saved calibration', async () => {
     const r = await req(port, 'GET', `/api/fests/${FEST_A}/venue/calibration`);
     assert.equal(r.status, 200);
@@ -243,7 +228,7 @@ async function runTests() {
     assert.ok(r.body.scale > 0);
   });
 
-  // ── Test 8: Locate by GPS - Inside a zone ──────────────────────────────────
+  // Test 8: Locate by GPS - Inside a zone
   await test('POST /venue/locate with lat/lng — inside a zone', async () => {
     // Stage zone is around x: 350, y: 325
     const stageGps = planToGps(350, 325, calExpected);
@@ -261,7 +246,7 @@ async function runTests() {
     assert.equal(r.body.accuracy, 8.5);
   });
 
-  // ── Test 9: Locate by GPS - Near a landmark ────────────────────────────────
+  // Test 9: Locate by GPS - Near a landmark
   await test('POST /venue/locate with lat/lng — near a landmark', async () => {
     // Landmark is at x: 750, y: 350. Stand 5 plan units away (~2 meters)
     const landmarkGps = planToGps(755, 350, calExpected);
@@ -277,7 +262,7 @@ async function runTests() {
     assert.ok(r.body.distanceMeters !== null && r.body.distanceMeters < 15, `Expected small distance to landmark, got ${r.body.distanceMeters}m`);
   });
 
-  // ── Test 10: Locate by GPS - Far outside venue ─────────────────────────────
+  // Test 10: Locate by GPS - Far outside venue
   await test('POST /venue/locate with lat/lng — far outside venue', async () => {
     // London coordinates (thousands of km away)
     const r = await req(port, 'POST', `/api/fests/${FEST_A}/venue/locate`, {
@@ -291,7 +276,7 @@ async function runTests() {
     assert.ok(r.body.distanceMeters > 100000, `Expected distanceMeters > 100km when outside, got ${r.body.distanceMeters}`);
   });
 
-  // ── Test 11: Venue Centre Calibration (1-Click Setup) ───────────────────────
+  // Test 11: Venue Centre Calibration (1-Click Setup)
   await test('POST /venue/calibration with venue centre parameters succeeds (200)', async () => {
     const centerPayload = {
       centerLat: 30.3530, // Patiala
@@ -317,7 +302,7 @@ async function runTests() {
     assert.ok(Array.isArray(r.body.controlPoints) && r.body.controlPoints.length === 4);
   });
 
-  // ── Test 12: Venue Centre Calibration with Invalid Inputs (400) ─────────────
+  // Test 12: Venue Centre Calibration with Invalid Inputs (400)
   await test('POST /venue/calibration with invalid center inputs rejected with 400', async () => {
     // Invalid lat (> 90)
     const r1 = await req(
@@ -340,7 +325,7 @@ async function runTests() {
     assert.equal(r2.status, 400);
   });
 
-  // ── Test 13: Scripted Simulate-Mode Walk Path ───────────────────────────────
+  // Test 13: Scripted Simulate-Mode Walk Path
   await test('Scripted simulate-mode test: walk path coordinates match zones and landmarks', async () => {
     // Step 1: Walk to Main Stage Ground zone (inside [200, 200] to [500, 450])
     const r1 = await req(port, 'POST', `/api/fests/${FEST_A}/venue/locate`, {
@@ -378,7 +363,7 @@ async function runTests() {
   });
 
 
-  // ── Cleanup ────────────────────────────────────────────────────────────────
+  // Cleanup
   await prisma.venueCalibration.deleteMany({ where: { festId: { in: [FEST_A, FEST_B] } } });
   await prisma.venueZone.deleteMany({ where: { festId: { in: [FEST_A, FEST_B] } } });
   await prisma.$disconnect();

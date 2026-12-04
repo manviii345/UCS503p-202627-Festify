@@ -63,7 +63,7 @@ async function runTests() {
   const suffix = Date.now();
 
   try {
-    // ─── Setup Admin A, Admin B, and Student ──────────────────────────────────
+    // Setup Admin A, Admin B, and Student
     const adminA = await prisma.user.upsert({
       where: { username: `p1_admin_a_${suffix}` },
       update: {},
@@ -90,7 +90,7 @@ async function runTests() {
     });
     const tokenStudent = jwt.sign({ id: student.id, username: student.username, role: student.role }, JWT_SECRET);
 
-    // ─── 1. Test Venue Zone Creation & Event ↔ Venue Link ──────────────────────
+    // Test Venue Zone Creation & Event ↔ Venue Link
     const zoneRes = await post(
       `/fests/${festA.id}/venue/zones`,
       {
@@ -127,7 +127,7 @@ async function runTests() {
       'Event created with valid zone link (zoneId & populated zone relation)'
     );
 
-    // ─── 2. Test Notifications & Cross-Tenant Security ───────────────────────
+    // Test Notifications & Cross-Tenant Security
     // Admin A creates fest-wide notification
     const notifFestRes = await post(
       '/notifications',

@@ -1,13 +1,4 @@
-/**
- * Registration & QR Pass — Integration & Concurrency Test
- *
- * Tests:
- *   1. Event listing includes capacity info (registeredCount, remainingSeats)
- *   2. CONCURRENCY TEST: Two simultaneous registration requests for an event with 1 remaining seat.
- *      Asserts that EXACTLY 1 succeeds (201) and EXACTLY 1 fails (400 Event is full).
- *   3. QR token verification: token signed with JWT_SECRET contains { userId, eventId, registrationId, issuedAt }.
- *   4. Check-in endpoint POST /api/registrations/:id/checkin verifies QR signature and updates status.
- */
+// Registration & QR Pass — Integration & Concurrency Test
 
 import express from 'express';
 import http from 'http';
@@ -72,7 +63,7 @@ async function runTests() {
   }
 
   try {
-    // ─── Setup Test Data ───────────────────────────────────────────────────
+    // Setup Test Data
     
     // Create Admin User
     const admin = await prisma.user.upsert({
@@ -114,7 +105,7 @@ async function runTests() {
       },
     });
 
-    // ─── Test 1: GET /events includes capacity info ─────────────────────────
+    // Test 1: GET /events includes capacity info
     const listRes = await get('/events');
     const listData = await listRes.json();
     const createdEventInList = listData.find((e: any) => e.id === event.id);
@@ -123,7 +114,7 @@ async function runTests() {
       'GET /events returns correct remainingSeats=1 and registeredCount=0'
     );
 
-    // ─── Test 2: CONCURRENCY TEST — 2 Concurrent Registration Requests ───────
+    // Test 2: CONCURRENCY TEST - 2 Concurrent Registration Requests
     console.log('\n  ⚡ Simulating 2 concurrent registration requests at 1 remaining seat...');
     
     const [res1, res2] = await Promise.all([
@@ -158,7 +149,7 @@ async function runTests() {
       'QR token contains valid decoded eventId and registrationId payload'
     );
 
-    // ─── Test 3: Duplicate Registration Rejection ───────────────────────────
+    // Test 3: Duplicate Registration Rejection
     const winningToken = status1 === 201 ? student1Token : student2Token;
     const dupRes = await post(`/events/${event.id}/register`, {}, winningToken);
     const dupData = await dupRes.json();
@@ -167,7 +158,7 @@ async function runTests() {
       'Re-registering same user returns 400 error'
     );
 
-    // ─── Test 4: Check-in Endpoint Verification ──────────────────────────────
+    // Test 4: Check-in Endpoint Verification
     const checkinRes = await post(
       `/registrations/${winningData.id}/checkin`,
       { qrToken: winningData.qrToken },
@@ -179,7 +170,7 @@ async function runTests() {
       'POST /registrations/:id/checkin successfully validates QR token and marks status CHECKED_IN'
     );
 
-    // ─── Test 5: Re-checkin Prevention ─────────────────────────────────────
+    // Test 5: Re-checkin Prevention
     const reCheckinRes = await post(
       `/registrations/${winningData.id}/checkin`,
       { qrToken: winningData.qrToken },

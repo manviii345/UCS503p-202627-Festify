@@ -1,18 +1,4 @@
-/**
- * Venue Map — Integration Test (Tenant Isolation)
- *
- * Tests that:
- *   1. A zone created under festId=A (admin user ID 1) is returned by GET /api/fests/1/venue
- *   2. A zone created under festId=B (admin user ID 2) is NOT returned when querying festId=1
- *   3. Admin A CANNOT create a zone under festId=2 — gets 403 Forbidden (tenant isolation)
- *   4. A point inside a seeded polygon is correctly located via POST /venue/locate
- *
- * Run with: npx tsx server/routes/venue.test.ts
- *
- * The test spins up a fresh Express+Prisma server on a random port against an
- * in-memory / isolated SQLite database, seeds minimal data, runs assertions,
- * and cleans up.
- */
+// Venue Map — Integration Test (Tenant Isolation)
 
 process.env.ENABLE_CROWD_SIMULATE = 'true'; // tests use the dev-only x/y plan-coordinate path
 
@@ -23,12 +9,12 @@ import { PrismaClient } from '@prisma/client';
 import jwt from 'jsonwebtoken';
 import venueRoutes from '../routes/venue.js';
 
-// ─── Config ──────────────────────────────────────────────────────────────────
+// Config
 
 const JWT_SECRET = process.env.JWT_SECRET || 'supersecret';
 const TEST_PORT = 0; // OS assigns a free port
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
+// Helpers
 
 function makeToken(id: number, role = 'ADMIN'): string {
   return jwt.sign({ id, username: `user${id}`, role }, JWT_SECRET, { expiresIn: '1h' });
@@ -53,7 +39,7 @@ async function req(
   return { status: res.status, body: data };
 }
 
-// ─── Setup ────────────────────────────────────────────────────────────────────
+// Setup
 
 const app = express();
 app.use(express.json());
@@ -69,7 +55,7 @@ function getPort(srv: http.Server): number {
   return addr.port;
 }
 
-// ─── Run Tests ────────────────────────────────────────────────────────────────
+// Run Tests
 
 async function runTests() {
   // Seed two admin users (IDs 1 and 2) and their corresponding Fest entities
@@ -123,7 +109,7 @@ async function runTests() {
     }
   }
 
-  // ── Test 1: Create zone under Fest A ──────────────────────────────────────
+  // Test 1: Create zone under Fest A
   let createdZoneId: number;
   await test('POST /fests/1/venue/zones — Admin A creates zone for their fest', async () => {
     const r = await req(port, 'POST', `/api/fests/${FEST_A}/venue/zones`, {
@@ -140,7 +126,7 @@ async function runTests() {
     createdZoneId = r.body.id;
   });
 
-  // ── Test 2: GET returns zone for Fest A ──────────────────────────────────
+  // Test 2: GET returns zone for Fest A
   await test('GET /fests/1/venue — returns zones for Fest A', async () => {
     const r = await req(port, 'GET', `/api/fests/${FEST_A}/venue`);
     assert.equal(r.status, 200);
@@ -148,7 +134,7 @@ async function runTests() {
     assert.ok(ids.includes(createdZoneId), `Zone ID ${createdZoneId} should be in festA zones`);
   });
 
-  // ── Test 3: Tenant Isolation — Admin B CANNOT write to Fest A ────────────
+  // Test 3: Tenant Isolation - Admin B CANNOT write to Fest A
   await test('POST /fests/1/venue/zones — Admin B is REJECTED (403) when targeting Fest A', async () => {
     const r = await req(port, 'POST', `/api/fests/${FEST_A}/venue/zones`, {
       name: 'Rogue Zone',
@@ -160,32 +146,32 @@ async function runTests() {
     assert.ok(r.body.error, 'Expected error message in response');
   });
 
-  // ── Test 4: GET for Fest B returns ZERO of Fest A's zones ─────────────────
+  // Test 4: GET for Fest B returns ZERO of Fest A's zones
   await test('GET /fests/2/venue — returns 0 zones (Fest B has no zones)', async () => {
     const r = await req(port, 'GET', `/api/fests/${FEST_B}/venue`);
     assert.equal(r.status, 200);
-    // Fest B has no zones — none of Fest A's zones should leak through
+    // Fest B has no zones - none of Fest A's zones should leak through
     const rogueZones = (r.body.zones as any[]).filter((z) => z.festId === FEST_A);
     assert.equal(rogueZones.length, 0, 'Fest A zones must not appear in Fest B query');
   });
 
-  // ── Test 5: Point-in-polygon locate ───────────────────────────────────────
+  // Test 5: Point-in-polygon locate
   await test('POST /fests/1/venue/locate — point inside polygon is found', async () => {
-    // createdZoneId covers [[100,100],[300,100],[300,250],[100,250]] — centroid at (200, 175)
+    // createdZoneId covers [[100,100],[300,100],[300,250],[100,250]] - centroid at (200, 175)
     const r = await req(port, 'POST', `/api/fests/${FEST_A}/venue/locate`, { x: 200, y: 175 });
     assert.equal(r.status, 200);
     assert.ok(r.body.zone, 'Expected a zone to be found');
     assert.equal(r.body.zone.id, createdZoneId, `Expected zone ID ${createdZoneId}`);
   });
 
-  // ── Test 6: Point outside polygon returns null ────────────────────────────
+  // Test 6: Point outside polygon returns null
   await test('POST /fests/1/venue/locate — point outside all polygons returns null', async () => {
     const r = await req(port, 'POST', `/api/fests/${FEST_A}/venue/locate`, { x: 999, y: 999 });
     assert.equal(r.status, 200);
     assert.equal(r.body.zone, null, 'Expected no zone at far corner');
   });
 
-  // ── Test 7: Unauthenticated POST to zones → 401 ───────────────────────────
+  // Test 7: Unauthenticated POST to zones → 401
   await test('POST /fests/1/venue/zones — no token → 401 Unauthorized', async () => {
     const r = await req(port, 'POST', `/api/fests/${FEST_A}/venue/zones`, {
       name: 'Anon Zone',
@@ -196,12 +182,12 @@ async function runTests() {
     assert.equal(r.status, 401, `Expected 401, got ${r.status}`);
   });
 
-  // ── Cleanup ────────────────────────────────────────────────────────────────
+  // Cleanup
   await prisma.venueZone.deleteMany({ where: { festId: { in: [FEST_A, FEST_B] } } });
   await prisma.$disconnect();
   server.close();
 
-  // ── Summary ────────────────────────────────────────────────────────────────
+  // Summary
   console.log(`\n${'─'.repeat(50)}`);
   console.log(`Results: ${passed} passed, ${failed} failed out of ${passed + failed} tests`);
   if (failed > 0) {

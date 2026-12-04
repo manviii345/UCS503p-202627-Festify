@@ -29,7 +29,7 @@ function test(name: string, fn: () => void) {
   }
 }
 
-// ── Test 1: Known control points map back to plan coordinates (within 0.5 unit) ──
+// Test 1: Known control points map back to plan coordinates (within 0.5 unit)
 test('Known control points map back to plan coordinates within 0.5 unit', () => {
   const points: ControlPoint[] = [
     { lat: 28.6139, lng: 77.2090, x: 100, y: 150 },
@@ -54,7 +54,7 @@ test('Known control points map back to plan coordinates within 0.5 unit', () => 
   }
 });
 
-// ── Test 2: Overdetermined 4-point calibration ──────────────────────────────────
+// Test 2: Overdetermined 4-point calibration
 test('Overdetermined 4 control points fit with low residual error (< 0.5 unit)', () => {
   // Parallelogram in lat/lng and plan units
   const p1 = { lat: 28.6130, lng: 77.2090, x: 100, y: 150 };
@@ -71,7 +71,7 @@ test('Overdetermined 4 control points fit with low residual error (< 0.5 unit)',
   }
 });
 
-// ── Test 3: Collinear points are rejected ───────────────────────────────────────
+// Test 3: Collinear points are rejected
 test('Collinear control points are rejected', () => {
   // Straight line in lat/lng
   const collinearPoints: ControlPoint[] = [
@@ -89,7 +89,7 @@ test('Collinear control points are rejected', () => {
   }, /collinear/i);
 });
 
-// ── Test 4: Less than 3 points rejected ─────────────────────────────────────────
+// Test 4: Less than 3 points rejected
 test('Less than 3 control points rejected', () => {
   const twoPoints = [
     { lat: 28.6139, lng: 77.2090, x: 100, y: 150 },
@@ -100,7 +100,7 @@ test('Less than 3 control points rejected', () => {
   assert.throws(() => computeCalibration(twoPoints as any));
 });
 
-// ── Test 5: Invalid coordinates rejected ───────────────────────────────────────
+// Test 5: Invalid coordinates rejected
 test('Invalid latitude/longitude ranges rejected', () => {
   const invalidPoints = [
     { lat: 95.0, lng: 77.2090, x: 100, y: 150 },
@@ -111,7 +111,7 @@ test('Invalid latitude/longitude ranges rejected', () => {
   assert.equal(validation.valid, false);
 });
 
-// ── Test 6: Distance calculations ──────────────────────────────────────────────
+// Test 6: Distance calculations
 test('Haversine and plan distance functions calculate plausible distances', () => {
   // ~111 meters for 0.001 deg lat at equator
   const dMeters = haversineDistance(0, 0, 0.001, 0);
@@ -121,7 +121,7 @@ test('Haversine and plan distance functions calculate plausible distances', () =
   assert.equal(pDist, 50);
 });
 
-// ── Test 7: Center-based calibration round-trip (< 0.5 unit error) ──────────────
+// Test 7: Center-based calibration round-trip (< 0.5 unit error)
 test('Center-based calibration round trip (lat/lng -> x/y -> lat/lng) within 0.5 unit', () => {
   const centerParams = {
     centerLat: 30.3530, // Patiala
@@ -164,7 +164,7 @@ test('Center-based calibration round trip (lat/lng -> x/y -> lat/lng) within 0.5
   assert.equal(corners.length, 4, 'Should generate 4 corner control points');
 });
 
-// ── Test 8: Projection locality - people in the same room project close together ──
+// Test 8: Projection locality - people in the same room project close together
 test('Two GPS fixes 2m apart project within a few plan units of each other', () => {
   const cal = computeCenterCalibration({
     centerLat: 30.3530,
@@ -183,7 +183,7 @@ test('Two GPS fixes 2m apart project within a few plan units of each other', () 
   assert.ok(planDist < 20, `Same-room fixes projected ${planDist} units apart - projection is broken`);
 });
 
-// ── Test 9: A coarse laptop Wi-Fi/IP fix lands far outside venue bounds and is flagged ──
+// Test 9: A coarse laptop Wi-Fi/IP fix lands far outside venue bounds and is flagged
 test('Coarse Wi-Fi/IP fix far from venue projects outside map bounds (flagged, not trusted)', () => {
   const cal = computeCenterCalibration({
     centerLat: 30.3530,

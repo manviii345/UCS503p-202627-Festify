@@ -1,20 +1,4 @@
-/**
- * Auth — Integration Test Suite
- *
- * Tests:
- *   1.  POST /register — successful student signup returns { token, role, username }
- *   2.  POST /register — duplicate username returns 409
- *   3.  POST /register — ADMIN role is blocked with 403
- *   4.  POST /register — short password (< 8 chars) returns 400
- *   5.  POST /login    — correct password succeeds (user created via signup path)
- *   6.  POST /login    — wrong password returns 401
- *   7.  POST /login    — seeded user with bcrypt-hashed password succeeds
- *   8.  authenticateJWT middleware — valid token from signup passes through
- *   9.  requireAdmin middleware    — STUDENT token is rejected with 403
- *   10. requireAdmin middleware    — ADMIN token is accepted
- *
- * Run with: npx tsx server/auth.test.ts
- */
+// Auth — Integration Test Suite
 
 import express from 'express';
 import http from 'http';
@@ -27,7 +11,7 @@ import { authenticateJWT, requireAdmin } from '../middleware/auth.js';
 const prisma = new PrismaClient();
 const JWT_SECRET = process.env.JWT_SECRET || 'supersecret';
 
-// ─── Express App ─────────────────────────────────────────────────────────────
+// Express App
 const app = express();
 app.use(express.json());
 app.use('/api/auth', authRoutes);
@@ -45,7 +29,7 @@ app.get('/api/admin-only', authenticateJWT, requireAdmin, (req: any, res) => {
 let server: http.Server;
 let baseUrl: string;
 
-// ─── HTTP Helpers ─────────────────────────────────────────────────────────────
+// HTTP Helpers
 async function post(path: string, body: any, token?: string) {
   return fetch(`${baseUrl}${path}`, {
     method: 'POST',
@@ -63,7 +47,7 @@ async function get(path: string, token?: string) {
   });
 }
 
-// ─── Test Runner ─────────────────────────────────────────────────────────────
+// Test Runner
 async function runTests() {
   await new Promise<void>((resolve) => {
     server = app.listen(0, () => {
@@ -93,14 +77,12 @@ async function runTests() {
   const testPassword = 'SecurePass123!';
 
   try {
-    // ─── Cleanup any leftover test users from a prior run ───────────────────
+    // Cleanup any leftover test users from a prior run
     await prisma.user.deleteMany({
       where: { username: { startsWith: 'testuser_' } },
     });
 
-    // ─────────────────────────────────────────────────────────────────────────
     // Test 1: Successful signup
-    // ─────────────────────────────────────────────────────────────────────────
     console.log('\n  📋 Testing POST /api/auth/register...');
     const signupRes = await post('/api/auth/register', {
       username: testUsername,
@@ -130,9 +112,7 @@ async function runTests() {
       : false;
     assert(hashIsValid, 'Stored bcrypt hash correctly verifies against original password');
 
-    // ─────────────────────────────────────────────────────────────────────────
     // Test 2: Duplicate username returns 409
-    // ─────────────────────────────────────────────────────────────────────────
     const dupRes = await post('/api/auth/register', {
       username: testUsername,
       password: testPassword,
@@ -141,9 +121,7 @@ async function runTests() {
     assert(dupRes.status === 409, `Duplicate username returns 409 (got ${dupRes.status})`);
     assert(typeof dupData.error === 'string', 'Duplicate username returns error message');
 
-    // ─────────────────────────────────────────────────────────────────────────
     // Test 3: ADMIN role is blocked
-    // ─────────────────────────────────────────────────────────────────────────
     const adminSelfSignupRes = await post('/api/auth/register', {
       username: `admin_attempt_${suffix}`,
       password: 'SecurePass123!',
@@ -156,9 +134,7 @@ async function runTests() {
     );
     assert(typeof adminSelfSignupData.error === 'string', 'ADMIN block returns error message');
 
-    // ─────────────────────────────────────────────────────────────────────────
     // Test 4: Short password is rejected
-    // ─────────────────────────────────────────────────────────────────────────
     const shortPwRes = await post('/api/auth/register', {
       username: `shortpw_${suffix}`,
       password: 'abc',
@@ -170,9 +146,7 @@ async function runTests() {
     );
     assert(typeof shortPwData.error === 'string', 'Short password returns error message');
 
-    // ─────────────────────────────────────────────────────────────────────────
     // Test 5: Login with correct password (user created via signup)
-    // ─────────────────────────────────────────────────────────────────────────
     console.log('\n  📋 Testing POST /api/auth/login...');
     const loginRes = await post('/api/auth/login', {
       username: testUsername,
@@ -188,9 +162,7 @@ async function runTests() {
     const loginPayload = jwt.verify(loginData.token, JWT_SECRET) as any;
     assert(loginPayload.username === testUsername, 'Login JWT contains correct username');
 
-    // ─────────────────────────────────────────────────────────────────────────
     // Test 6: Login with wrong password returns 401
-    // ─────────────────────────────────────────────────────────────────────────
     const wrongPwRes = await post('/api/auth/login', {
       username: testUsername,
       password: 'WrongPassword999!',
@@ -202,9 +174,7 @@ async function runTests() {
     );
     assert(typeof wrongPwData.error === 'string', 'Wrong password returns error message');
 
-    // ─────────────────────────────────────────────────────────────────────────
     // Test 7: Seeded user (bcrypt-hashed in DB) can log in
-    // ─────────────────────────────────────────────────────────────────────────
     // Create a "seeded" user with a bcrypt-hashed password directly (simulating
     // what the updated seed.ts does)
     const seededHashedPw = await bcrypt.hash('password', 12);
@@ -224,9 +194,7 @@ async function runTests() {
     );
     assert(typeof seededLoginData.token === 'string', 'Seeded user login returns a token');
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // Test 8: authenticateJWT — valid token from signup passes through
-    // ─────────────────────────────────────────────────────────────────────────
+    // Test 8: authenticateJWT - valid token from signup passes through
     console.log('\n  📋 Testing middleware...');
     const protectedRes = await get('/api/protected', signupData.token);
     const protectedData = await protectedRes.json();
@@ -253,18 +221,14 @@ async function runTests() {
       `authenticateJWT rejects invalid token with 403 (got ${badTokenRes.status})`
     );
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // Test 9: requireAdmin — STUDENT token is rejected
-    // ─────────────────────────────────────────────────────────────────────────
+    // Test 9: requireAdmin - STUDENT token is rejected
     const studentAdminRes = await get('/api/admin-only', signupData.token);
     assert(
       studentAdminRes.status === 403,
       `requireAdmin rejects STUDENT token with 403 (got ${studentAdminRes.status})`
     );
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // Test 10: requireAdmin — ADMIN token is accepted
-    // ─────────────────────────────────────────────────────────────────────────
+    // Test 10: requireAdmin - ADMIN token is accepted
     // Create an admin token signed with the same secret (simulating what login returns)
     const adminToken = jwt.sign(
       { id: 9999, username: 'test_admin', role: 'ADMIN' },
@@ -278,9 +242,7 @@ async function runTests() {
       `requireAdmin accepts ADMIN token with 200 (got ${adminOnlyRes.status})`
     );
 
-    // ─────────────────────────────────────────────────────────────────────────
     // Cleanup test users
-    // ─────────────────────────────────────────────────────────────────────────
     await prisma.user.deleteMany({
       where: { username: { startsWith: 'testuser_' } },
     });

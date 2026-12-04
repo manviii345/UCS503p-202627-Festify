@@ -1,19 +1,4 @@
-/**
- * Crowd Presence & Real-Time GPS Counting Integration Tests
- *
- * Verifies:
- * 1. Unauthenticated ping returns 401
- * 2. Ping with no calibration returns 409
- * 3. Ping upserts (no duplicate rows per user, 1 row max)
- * 4. Low-accuracy pings (> 50m) are ignored
- * 5. Opt-out DELETE immediately deletes the user's presence row
- * 6. Counts per zone are correct for 3 users placed in 2 zones
- * 7. Stale rows (> 60s) are excluded and deleted on read
- * 8. Cross-tenant admin gets 403 on crowd read
- * 9. Student cannot read admin crowd counts (403)
- * 10. Student read-only levels endpoint returns levels without exact counts
- * 11. Admin simulate mode generates auto-expiring presences
- */
+// Crowd Presence & Real-Time GPS Counting Integration Tests
 
 process.env.ENABLE_CROWD_SIMULATE = 'true'; // tests exercise the dev-only simulate endpoint
 
@@ -199,20 +184,20 @@ async function runTests() {
   }
 
   try {
-    // ─── Test 1: Unauthenticated ping returns 401 ──────────────────────────────
+    // Test 1: Unauthenticated ping returns 401
     await test('Unauthenticated ping returns 401', async () => {
       const res = await req(port, 'POST', `/api/fests/${FEST_A}/crowd/ping`, { x: 200, y: 200 });
       assert.equal(res.status, 401, 'Expected 401 Unauthorized for missing token');
     });
 
-    // ─── Test 2: Ping with no calibration returns 409 ──────────────────────────
+    // Test 2: Ping with no calibration returns 409
     await test('Ping with no calibration returns 409', async () => {
       const res = await req(port, 'POST', `/api/fests/${FEST_UNCAL}/crowd/ping`, { x: 200, y: 200 }, tokenStudent1);
       assert.equal(res.status, 409, 'Expected 409 Conflict when venue has no calibration');
       assert.match(res.body.error, /not been calibrated/i);
     });
 
-    // ─── Test 3: Ping upserts with no duplicate rows per user ──────────────────
+    // Test 3: Ping upserts with no duplicate rows per user
     await test('Ping upserts (no duplicate rows per user)', async () => {
       const ping1 = await req(port, 'POST', `/api/fests/${FEST_A}/crowd/ping`, { x: 200, y: 200, accuracy: 5 }, tokenStudent1);
       assert.equal(ping1.status, 200);
@@ -230,7 +215,7 @@ async function runTests() {
       assert.equal(row?.y, 210, 'Row was updated with latest y coordinate');
     });
 
-    // ─── Test 4: Low-accuracy pings (> 50m) are ignored ────────────────────────
+    // Test 4: Low-accuracy pings (> 50m) are ignored
     await test('Low-accuracy pings are ignored', async () => {
       const res = await req(port, 'POST', `/api/fests/${FEST_A}/crowd/ping`, { x: 999, y: 999, accuracy: 75 }, tokenStudent1);
       assert.equal(res.status, 200);
@@ -240,7 +225,7 @@ async function runTests() {
       assert.equal(row?.x, 220, 'Existing coordinates remained untouched after ignored ping');
     });
 
-    // ─── Test 5: Opt-out deletes the row immediately ───────────────────────────
+    // Test 5: Opt-out deletes the row immediately
     await test('Opt-out deletes the row', async () => {
       const del = await req(port, 'DELETE', `/api/fests/${FEST_A}/crowd/ping`, undefined, tokenStudent1);
       assert.equal(del.status, 200);
@@ -250,7 +235,7 @@ async function runTests() {
       assert.equal(row, null, 'User row must be completely removed upon opt-out');
     });
 
-    // ─── Test 6: Counts per zone are correct for 3 users in 2 zones ───────────
+    // Test 6: Counts per zone are correct for 3 users in 2 zones
     await test('Counts per zone are correct for 3 users placed in 2 zones', async () => {
       // User 1 in Zone 1 (Amphitheatre: 80..460, 90..310)
       const r1 = await req(port, 'POST', `/api/fests/${FEST_A}/crowd/ping`, { x: 200, y: 200, accuracy: 5 }, tokenStudent1);
@@ -279,7 +264,7 @@ async function runTests() {
       assert.equal(z1?.level, 'low', '2/500 is low density');
     });
 
-    // ─── Test 7: Stale rows (> 60s) are excluded and deleted on read ───────────
+    // Test 7: Stale rows (> 60s) are excluded and deleted on read
     await test('Stale rows (> 60s) are excluded', async () => {
       // Manually age student 3's row to 75 seconds ago
       const staleTime = new Date(Date.now() - 75 * 1000);
@@ -300,19 +285,19 @@ async function runTests() {
       assert.equal(deletedRow, null, 'Stale row was deleted from database on read');
     });
 
-    // ─── Test 8: Cross-tenant admin gets 403 ──────────────────────────────────
+    // Test 8: Cross-tenant admin gets 403
     await test('Cross-tenant admin gets 403', async () => {
       const res = await req(port, 'GET', `/api/fests/${FEST_A}/crowd`, undefined, tokenAdminB);
       assert.equal(res.status, 403, 'Admin B must not access Fest A crowd metrics');
     });
 
-    // ─── Test 9: Student cannot read admin counts ──────────────────────────────
+    // Test 9: Student cannot read admin counts
     await test("Student can't read the admin counts", async () => {
       const res = await req(port, 'GET', `/api/fests/${FEST_A}/crowd`, undefined, tokenStudent1);
       assert.equal(res.status, 403, 'Student token must be rejected with 403 from admin crowd endpoint');
     });
 
-    // ─── Test 10: Student read-only crowd levels (no exact counts) ─────────────
+    // Test 10: Student read-only crowd levels (no exact counts)
     await test('Optional read-only version for students: levels only, no exact counts', async () => {
       // By default flag is off -> returns enabled: false
       const offRes = await req(port, 'GET', `/api/fests/${FEST_A}/crowd/levels`, undefined, tokenStudent1);
@@ -333,7 +318,7 @@ async function runTests() {
       assert.equal(z1.capacity, undefined, 'Capacity must NOT be exposed to students');
     });
 
-    // ─── Test 11: Admin simulate mode generates auto-expiring presences ────────
+    // Test 11: Admin simulate mode generates auto-expiring presences
     await test('Simulate mode generates fake student presences', async () => {
       const simRes = await req(port, 'POST', `/api/fests/${FEST_A}/crowd/simulate`, { count: 15 }, tokenAdminA);
       assert.equal(simRes.status, 200);

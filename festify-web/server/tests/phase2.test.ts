@@ -64,7 +64,7 @@ async function runTests() {
   const suffix = Date.now();
 
   try {
-    // ─── 1. Setup Admin A & Admin B (with Fest records for FK integrity) ──────
+    // Setup Admin A & Admin B (with Fest records for FK integrity)
     const adminA = await prisma.user.upsert({
       where: { username: `p2_admin_a_${suffix}` },
       update: {},
@@ -85,7 +85,7 @@ async function runTests() {
     });
     const tokenB = jwt.sign({ id: adminB.id, username: adminB.username, role: adminB.role }, JWT_SECRET);
 
-    // ─── 2. Test Socket Auth Failure ──────────────────────────────────────────
+    // Test Socket Auth Failure
     const unauthSocket = ClientIO(wsUrl, {
       auth: { token: 'invalid.jwt.token' },
       transports: ['websocket'],
@@ -103,7 +103,7 @@ async function runTests() {
     assert(isAuthBlocked, 'Unauthenticated socket connection rejected with Authentication error');
     unauthSocket.close();
 
-    // ─── 3. Test Admin A Connect & Authorized Room Join ─────────────────────
+    // Test Admin A Connect & Authorized Room Join
     const socketA = ClientIO(wsUrl, {
       auth: { token: tokenA },
       transports: ['websocket'],
@@ -120,7 +120,7 @@ async function runTests() {
     });
     assert(joinAckA.success && joinAckA.room === `fest_${adminA.id}`, 'Admin A joined their own fest room');
 
-    // ─── 4. Test CROSS-TENANT Room Join Rejection ───────────────────────────
+    // Test CROSS-TENANT Room Join Rejection
     const socketB = ClientIO(wsUrl, {
       auth: { token: tokenB },
       transports: ['websocket'],
@@ -138,7 +138,7 @@ async function runTests() {
       'CROSS-TENANT REJECTION: Admin B is REJECTED when attempting to join Admin A fest room'
     );
 
-    // ─── 5. Test Live Push Event Broadcasting ───────────────────────────────
+    // Test Live Push Event Broadcasting
     const notifPromise = Promise.race([
       new Promise<any>((resolve) => {
         socketA.on('notification_broadcast', (data) => resolve(data));
