@@ -1,21 +1,4 @@
-/**
- * Geo referencing & coordinate conversion library for Festify venue maps.
- *
- * Concepts:
- * 1. Plan units (SVG 1000x700) are local coordinate units representing the architectural
- *    or graphic blueprint of the campus/venue.
- * 2. GPS coordinates (lat, lng) are spherical coordinates on WGS-84 Earth ellipsoid.
- * 3. Equirectangular projection: Converts small local areas (a few square km) from (lat, lng)
- *    to Cartesian tangent meters (xm, ym) centered at a reference origin (lat0, lng0).
- *    xm = (lng - lng0) * cos(lat0) * 111,320 meters/deg
- *    ym = (lat - lat0) * 110,540 meters/deg
- * 4. Affine transformation: A 2D transformation matrix [a, b; d, e] plus translation [c; f]
- *    that accounts for scaling, rotation, translation, and minor plan shear.
- *    x_plan = a * xm + b * ym + c
- *    y_plan = d * xm + e * ym + f
- * 5. Least Squares Fit: When >= 3 non-collinear control points are provided, we compute
- *    the optimal affine parameters that minimize the sum of squared residuals.
- */
+// Geo referencing & coordinate conversion library for Festify venue maps.
 
 export interface ControlPoint {
   lat: number;
@@ -50,9 +33,7 @@ const METERS_PER_DEG_LAT = 110540;
 const METERS_PER_DEG_LNG_EQUATOR = 111320;
 
 
-/**
- * Projects (lat, lng) to local tangent plane in meters relative to (lat0, lng0).
- */
+// Projects (lat, lng) to local tangent plane in meters relative to (lat0, lng0).
 export function toLocalMeters(
   lat: number,
   lng: number,
@@ -65,9 +46,7 @@ export function toLocalMeters(
   return { xm, ym };
 }
 
-/**
- * Converts local meters back to (lat, lng) relative to (lat0, lng0).
- */
+// Converts local meters back to (lat, lng) relative to (lat0, lng0).
 export function fromLocalMeters(
   xm: number,
   ym: number,
@@ -83,14 +62,7 @@ export function fromLocalMeters(
   return { lat, lng };
 }
 
-/**
- * Validates an array of control points.
- * Ensures:
- * - At least 3 points
- * - lat in [-90, 90], lng in [-180, 180]
- * - x and y are finite numbers
- * - Points are not collinear
- */
+// Validates an array of control points.
 export function validateControlPoints(points: any[]): { valid: boolean; error?: string } {
   if (!Array.isArray(points) || points.length < 3) {
     return { valid: false, error: 'At least 3 control points are required' };
@@ -160,10 +132,7 @@ export function validateControlPoints(points: any[]): { valid: boolean; error?: 
   return { valid: true };
 }
 
-/**
- * Computes the least-squares affine transformation from control points.
- * Throws Error if validation fails or points are collinear.
- */
+// Computes the least-squares affine transformation from control points.
 export function computeCalibration(points: ControlPoint[]): AffineCalibration {
   const validation = validateControlPoints(points);
   if (!validation.valid) {
@@ -236,9 +205,7 @@ export function computeCalibration(points: ControlPoint[]): AffineCalibration {
   };
 }
 
-/**
- * Transforms (lat, lng) to plan SVG coordinates (x, y).
- */
+// Transforms (lat, lng) to plan SVG coordinates (x, y).
 export function gpsToPlan(
   lat: number,
   lng: number,
@@ -251,9 +218,7 @@ export function gpsToPlan(
   return { x, y };
 }
 
-/**
- * Inverse transforms plan SVG coordinates (x, y) to (lat, lng).
- */
+// Inverse transforms plan SVG coordinates (x, y) to (lat, lng).
 export function planToGps(
   x: number,
   y: number,
@@ -273,9 +238,7 @@ export function planToGps(
   return fromLocalMeters(xm, ym, lat0, lng0);
 }
 
-/**
- * Great-circle distance between two GPS points in meters (Haversine formula).
- */
+// Great-circle distance between two GPS points in meters (Haversine formula).
 export function haversineDistance(
   lat1: number,
   lng1: number,
@@ -297,9 +260,7 @@ export function haversineDistance(
   return R * c;
 }
 
-/**
- * Converts plan Euclidean distance to real-world meters using calibration scale.
- */
+// Converts plan Euclidean distance to real-world meters using calibration scale.
 export function planDistanceToMeters(
   x1: number,
   y1: number,
@@ -312,11 +273,7 @@ export function planDistanceToMeters(
   return distUnits / scale;
 }
 
-/**
- * Computes an AffineCalibration directly from a venue centre (lat0, lng0),
- * real-world width/height in meters, and optional rotation in degrees clockwise from North.
- * Maps plan boundaries (1000 x 700) centered at (500, 350) to the given physical area.
- */
+// Computes an AffineCalibration directly from a venue centre (lat0, lng0),
 export function computeCenterCalibration(params: CenterCalibrationParams): AffineCalibration {
   const {
     centerLat,
@@ -367,9 +324,7 @@ export function computeCenterCalibration(params: CenterCalibrationParams): Affin
   };
 }
 
-/**
- * Generates reference corner control points (in lat/lng) for an affine calibration.
- */
+// Generates reference corner control points (in lat/lng) for an affine calibration.
 export function generateCornerControlPoints(cal: AffineCalibration): ControlPoint[] {
   const corners = [
     { x: 80, y: 80 },
