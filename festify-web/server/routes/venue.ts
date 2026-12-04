@@ -94,11 +94,7 @@ const DEFAULT_VENUE_ZONES = [
   { name: 'Info & Help Booth', type: 'landmark', category: 'other', color: '#8B5CF6', icon: 'ℹ️', description: 'Volunteers available to assist. Lost & found, schedule updates.', coordinates: [500, 360] },
 ];
 
-/**
- * GET /api/fests/:festId/venue
- * Public. Returns all venue zones for the given fest (admin user id).
- * Response: { festId, zones: VenueZone[] } where coordinates is parsed back to array.
- */
+// GET /api/fests/:festId/venue
 router.get('/:festId/venue', async (req, res) => {
   const festId = Number(req.params.festId) || 1;
 
@@ -141,10 +137,7 @@ router.get('/:festId/venue', async (req, res) => {
   }
 });
 
-/**
- * GET /api/fests/:festId/venue/calibration
- * Returns the GPS calibration for the given fest.
- */
+// GET /api/fests/:festId/venue/calibration
 router.get('/:festId/venue/calibration', async (req, res) => {
   const festId = Number(req.params.festId);
   if (isNaN(festId)) {
@@ -182,13 +175,7 @@ router.get('/:festId/venue/calibration', async (req, res) => {
   }
 });
 
-/**
- * POST /api/fests/:festId/venue/calibration
- * Admin-only, owner-only. Sets or updates GPS calibration.
- * Supports:
- * 1. Venue centre: { centerLat, centerLng, widthMeters?, heightMeters?, rotationDeg? }
- * 2. 3-point affine: { controlPoints: [{lat, lng, x, y}, ...] }
- */
+// POST /api/fests/:festId/venue/calibration
 router.post(
   '/:festId/venue/calibration',
   authenticateJWT,
@@ -211,7 +198,7 @@ router.post(
     const body = req.body || {};
 
     try {
-      // 1. Center-based calibration
+      // Center-based calibration
       if (body.centerLat !== undefined || body.type === 'center') {
         const centerLat = Number(body.centerLat);
         const centerLng = Number(body.centerLng);
@@ -274,7 +261,7 @@ router.post(
         });
       }
 
-      // 2. Control points / 3-point calibration
+      // Control points / 3-point calibration
       const { controlPoints } = body;
       const validation = validateControlPoints(controlPoints);
       if (!validation.valid) {
@@ -316,14 +303,7 @@ router.post(
 );
 
 
-/**
- * POST /api/fests/:festId/venue/zones
- * Admin-only. Creates a new venue zone.
- * Enforces tenant isolation: the authenticated admin must own this festId (festId === req.user.id).
- *
- * Body: { name, type, category, coordinates, color?, description?, icon? }
- *   coordinates: number[][] for zones, [number, number] for landmarks
- */
+// POST /api/fests/:festId/venue/zones
 router.post('/:festId/venue/zones', authenticateJWT, requireAdmin, async (req: AuthRequest, res) => {
   const festId = Number(req.params.festId);
   if (isNaN(festId)) {
@@ -365,10 +345,7 @@ router.post('/:festId/venue/zones', authenticateJWT, requireAdmin, async (req: A
   }
 });
 
-/**
- * Shared helper to resolve coordinates (lat/lng or x/y) against venue calibration and zones.
- * Reused by both POST /venue/locate and POST /crowd/ping to ensure 100% DRY consistency.
- */
+// Shared helper to resolve coordinates (lat/lng or x/y) against venue calibration and zones.
 export interface LocateCoordinatesInput {
   x?: number;
   y?: number;
@@ -467,7 +444,7 @@ export async function resolveVenueCoordinates(
   let minLandmarkDist = Infinity;
   let minGateDist = Infinity;
 
-  // 1. Ray-cast point-in-polygon for zones
+  // Ray-cast point-in-polygon for zones
   if (insideVenue) {
     for (const z of zones) {
       const parsedCoords = JSON.parse(z.coordinates);
@@ -480,7 +457,7 @@ export async function resolveVenueCoordinates(
     }
   }
 
-  // 2. Find nearest landmark and nearest gate
+  // Find nearest landmark and nearest gate
   for (const z of zones) {
     const parsedCoords = JSON.parse(z.coordinates);
     if (z.type === 'landmark') {
@@ -538,17 +515,7 @@ export async function resolveVenueCoordinates(
   };
 }
 
-/**
- * POST /api/fests/:festId/venue/locate
- * Public. Accepts either:
- *   1. GPS: { lat: number, lng: number, accuracy?: number }
- *   2. Plan units: { x: number, y: number, accuracy?: number }
- *
- * Converts GPS coordinates via the fest's VenueCalibration (center-based or 3-point affine).
- * Returns { x, y, zone, nearestLandmark, nearestGate, distanceMeters, distanceFromCenter, accuracy, insideVenue }.
- * If lat/lng given but no calibration exists -> 409 Conflict.
- * If point falls outside plan bounds (0..1000 x 0..700) -> insideVenue=false.
- */
+// POST /api/fests/:festId/venue/locate
 router.post('/:festId/venue/locate', async (req, res) => {
   const festId = Number(req.params.festId);
   if (isNaN(festId)) {
@@ -587,19 +554,9 @@ router.post('/:festId/venue/locate', async (req, res) => {
   }
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
 // CROWD PRESENCE & GPS TELEMETRY ROUTES
-// ─────────────────────────────────────────────────────────────────────────────
 
-/**
- * POST /api/fests/:festId/crowd/ping
- * Student JWT required.
- * Accepts: { lat, lng, accuracy } from the device GPS. { x, y } plan coordinates are dev/test only (ENABLE_CROWD_SIMULATE).
- * - Reuses calibration + pointInPolygon logic from resolveVenueCoordinates.
- * - 409 if venue is not calibrated.
- * - Ignores accuracy > 50 m.
- * - Upserts CrowdPresence (exactly one row per user, zero history).
- */
+// POST /api/fests/:festId/crowd/ping
 router.post('/:festId/crowd/ping', authenticateJWT, async (req: AuthRequest, res) => {
   const festId = Number(req.params.festId);
   if (isNaN(festId)) {
@@ -607,7 +564,7 @@ router.post('/:festId/crowd/ping', authenticateJWT, async (req: AuthRequest, res
   }
 
   try {
-    // 1. Verify venue calibration first -> 409 if uncalibrated
+    // Verify venue calibration first -> 409 if uncalibrated
     const calibrationRecord = await prisma.venueCalibration.findUnique({
       where: { festId },
     });
@@ -617,7 +574,7 @@ router.post('/:festId/crowd/ping', authenticateJWT, async (req: AuthRequest, res
       });
     }
 
-    // 2. Accuracy check: ignore accuracy > 50 m
+    // Accuracy check: ignore accuracy > 50 m
     const accuracy = typeof req.body.accuracy === 'number' ? req.body.accuracy : 5;
     if (accuracy > 50) {
       return res.json({
@@ -626,7 +583,7 @@ router.post('/:festId/crowd/ping', authenticateJWT, async (req: AuthRequest, res
       });
     }
 
-    // 3. Resolve position and zone containment
+    // Resolve position and zone containment
     const result = await resolveVenueCoordinates(festId, req.body, { requireCalibration: true });
     if (result.error) {
       return res.status(result.status || 400).json({ error: result.error });
@@ -635,7 +592,7 @@ router.post('/:festId/crowd/ping', authenticateJWT, async (req: AuthRequest, res
     const { targetX, targetY, matchedZone, insideVenue } = result.data!;
     const zoneId = matchedZone ? matchedZone.id : null;
 
-    // 4. Upsert single row per user (no historical trail)
+    // Upsert single row per user (no historical trail)
     const presence = await prisma.crowdPresence.upsert({
       where: { userId: req.user!.id },
       create: {
@@ -668,7 +625,7 @@ router.post('/:festId/crowd/ping', authenticateJWT, async (req: AuthRequest, res
       at: new Date().toISOString(),
     });
 
-    // 5. Broadcast real-time push update to Socket.IO room
+    // Broadcast real-time push update to Socket.IO room
     broadcastCrowdUpdate(festId, {
       userId: req.user!.id,
       zoneId,
@@ -688,10 +645,7 @@ router.post('/:festId/crowd/ping', authenticateJWT, async (req: AuthRequest, res
   }
 });
 
-/**
- * DELETE /api/fests/:festId/crowd/ping
- * Opt-out: deletes the caller's row immediately.
- */
+// DELETE /api/fests/:festId/crowd/ping
 router.delete('/:festId/crowd/ping', authenticateJWT, async (req: AuthRequest, res) => {
   const festId = Number(req.params.festId);
   if (isNaN(festId)) {
@@ -720,11 +674,7 @@ router.delete('/:festId/crowd/ping', authenticateJWT, async (req: AuthRequest, r
   }
 });
 
-/**
- * GET /api/fests/:festId/crowd/people
- * Live dots: users currently sharing their location (updated in the last 60s).
- * Admin (fest owner) sees everyone; a student sees only themselves and the admin.
- */
+// GET /api/fests/:festId/crowd/people
 router.get('/:festId/crowd/people', authenticateJWT, async (req: AuthRequest, res) => {
   const festId = Number(req.params.festId);
   if (isNaN(festId)) return res.status(400).json({ error: 'Invalid festId' });
@@ -757,16 +707,7 @@ router.get('/:festId/crowd/people', authenticateJWT, async (req: AuthRequest, re
   }
 });
 
-/**
- * GET /api/fests/:festId/crowd
- * ADMIN, owner-only (403 otherwise).
- * Returns:
- *   per zone: { zoneId, name, count, capacity, percentFull, level: 'low' | 'medium' | 'high' }
- *   total: total active in last 60s
- *   outsideVenue / "outside venue": count outside venue bounds
- *
- * Deletes stale rows (> 60s) on read. Anonymous counts only (zero usernames/IDs in output).
- */
+// GET /api/fests/:festId/crowd
 router.get('/:festId/crowd', authenticateJWT, requireAdmin, async (req: AuthRequest, res) => {
   const festId = Number(req.params.festId);
   if (isNaN(festId)) {
@@ -854,11 +795,7 @@ router.get('/:festId/crowd', authenticateJWT, requireAdmin, async (req: AuthRequ
   }
 });
 
-/**
- * GET /api/fests/:festId/crowd/levels
- * Optional read-only version for students: levels only, no exact counts.
- * Default off (controlled by fest.branding setting).
- */
+// GET /api/fests/:festId/crowd/levels
 router.get('/:festId/crowd/levels', async (req, res) => {
   const festId = Number(req.params.festId);
   if (isNaN(festId)) {
@@ -941,10 +878,7 @@ router.get('/:festId/crowd/levels', async (req, res) => {
   }
 });
 
-/**
- * POST /api/fests/:festId/crowd/settings
- * Admin owner-only: configure student crowd visibility flag.
- */
+// POST /api/fests/:festId/crowd/settings
 router.post('/:festId/crowd/settings', authenticateJWT, requireAdmin, async (req: AuthRequest, res) => {
   const festId = Number(req.params.festId);
   if (isNaN(festId)) return res.status(400).json({ error: 'Invalid festId' });
@@ -973,11 +907,7 @@ router.post('/:festId/crowd/settings', authenticateJWT, requireAdmin, async (req
   res.json({ success: true, showCrowdLevels });
 });
 
-/**
- * POST /api/fests/:festId/crowd/simulate
- * Admin dev tool: inserts N fake student presences spread across zones.
- * Clearly marked as simulated and auto-expiring after 60s.
- */
+// POST /api/fests/:festId/crowd/simulate
 router.post('/:festId/crowd/simulate', authenticateJWT, requireAdmin, async (req: AuthRequest, res) => {
   // Disabled in production: the live map must only ever show real people.
   // Enable explicitly for local dev/tests with ENABLE_CROWD_SIMULATE=true.

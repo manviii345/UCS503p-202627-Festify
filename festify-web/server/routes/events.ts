@@ -11,7 +11,7 @@ const router = Router();
 const prisma = new PrismaClient();
 import { JWT_SECRET } from '../lib/config.js';
 
-// Helper to attach io if initialized later (Phase 2)
+// Helper to attach io if initialized later
 let ioInstance: any = null;
 export function setIoInstance(io: any) {
   ioInstance = io;
@@ -196,7 +196,7 @@ router.post('/admin/events', authenticateJWT, requireAdmin, async (req: AuthRequ
   }
 });
 
-// PUT update event (Admin only — Tenant Ownership Enforced)
+// PUT update event (Admin only - Tenant Ownership Enforced)
 router.put('/admin/events/:id', authenticateJWT, requireAdmin, async (req: AuthRequest, res) => {
   try {
     const eventId = Number(req.params.id);
@@ -258,7 +258,7 @@ router.put('/admin/events/:id', authenticateJWT, requireAdmin, async (req: AuthR
   }
 });
 
-// DELETE event (Admin only — Tenant Ownership Enforced)
+// DELETE event (Admin only - Tenant Ownership Enforced)
 router.delete('/admin/events/:id', authenticateJWT, requireAdmin, async (req: AuthRequest, res) => {
   try {
     const eventId = Number(req.params.id);
@@ -429,7 +429,7 @@ async function processCheckIn(registrationId: number, tokenToVerify: string | un
       checkedInAt: updated.checkedInAt
     });
 
-    // Phase 4: record gate telemetry (non-fatal — runs after response dispatch)
+    // record gate telemetry (non-fatal - runs after response dispatch)
     recordGateLog({
       registrationId: reg.id,
       festId: reg.event.createdById,

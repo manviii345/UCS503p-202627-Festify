@@ -7,10 +7,7 @@ import { broadcastNotification } from '../socket.js';
 const router = Router();
 const prisma = new PrismaClient();
 
-/**
- * POST /api/notifications
- * Admin-only: Dispatch a fest-wide or event-targeted alert.
- */
+// POST /api/notifications
 router.post('/notifications', authenticateJWT, requireAdmin, async (req: AuthRequest, res) => {
   try {
     const { message, targetType = 'fest', targetEventId } = req.body;
@@ -65,11 +62,7 @@ router.post('/notifications', authenticateJWT, requireAdmin, async (req: AuthReq
   }
 });
 
-/**
- * GET /api/notifications
- * Authenticated users: Fetch notifications.
- * Targeted notifications (targetType === 'event') are only visible to registrants of that event.
- */
+// GET /api/notifications
 router.get('/notifications', authenticateJWT, async (req: AuthRequest, res) => {
   try {
     const user = req.user!;

@@ -6,12 +6,10 @@ import { broadcastDensityUpdate } from '../socket.js';
 const router = Router();
 const prisma = new PrismaClient();
 
-// ─────────────────────────────────────────────────────────────────────────────
 // GET /api/fests/:festId/density
 // Real-time crowd density: check-ins per zone for the given admin (tenantId).
-// Public — no auth required (read-only telemetry).
+// Public - no auth required (read-only telemetry).
 // festId here = admin User.id (the tenant key used throughout the app).
-// ─────────────────────────────────────────────────────────────────────────────
 router.get('/fests/:festId/density', async (req, res) => {
   try {
     const adminId = Number(req.params.festId);
@@ -53,11 +51,9 @@ router.get('/fests/:festId/density', async (req, res) => {
   }
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
 // GET /api/fests/:festId/density/history/:zoneId
 // Last 100 crowd snapshots for a specific zone.
-// Requires admin auth — admin can only see their own data.
-// ─────────────────────────────────────────────────────────────────────────────
+// Requires admin auth - admin can only see their own data.
 router.get(
   '/fests/:festId/density/history/:zoneId',
   authenticateJWT,
@@ -87,10 +83,8 @@ router.get(
   }
 );
 
-// ─────────────────────────────────────────────────────────────────────────────
 // POST /api/fests/:festId/density/snapshot
 // Admin triggers a manual crowd snapshot (records current density to history).
-// ─────────────────────────────────────────────────────────────────────────────
 router.post(
   '/fests/:festId/density/snapshot',
   authenticateJWT,
@@ -129,11 +123,9 @@ router.post(
   }
 );
 
-// ─────────────────────────────────────────────────────────────────────────────
 // Internal helper: create a GateLog after a successful check-in.
-// Called from events.ts processCheckIn — not an HTTP route.
+// Called from events.ts processCheckIn - not an HTTP route.
 // Non-fatal: errors are caught and logged without interrupting check-in flow.
-// ─────────────────────────────────────────────────────────────────────────────
 export async function recordGateLog(params: {
   registrationId: number;
   festId: number;      // = event.createdById (tenantId / adminId)

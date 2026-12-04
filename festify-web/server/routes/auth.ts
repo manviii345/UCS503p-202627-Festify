@@ -11,7 +11,7 @@ const prisma = new PrismaClient();
 import { JWT_SECRET } from '../lib/config.js';
 const SALT_ROUNDS = 12;
 
-// ─── POST /api/auth/login ────────────────────────────────────────────────────
+// POST /api/auth/login
 router.post('/login', authLimiter, async (req, res) => {
   const { username, password } = req.body;
 
@@ -44,7 +44,7 @@ router.post('/login', authLimiter, async (req, res) => {
   }
 });
 
-// ─── POST /api/auth/register ─────────────────────────────────────────────────
+// POST /api/auth/register
 // Students can self-register. ADMIN role creation is intentionally blocked here;
 // admin accounts are provisioned only via the seed script.
 router.post('/register', authLimiter, async (req, res) => {
@@ -62,7 +62,7 @@ router.post('/register', authLimiter, async (req, res) => {
     return res.status(400).json({ error: 'Password must be at least 8 characters' });
   }
 
-  // Block ADMIN self-signup — admins are provisioned via seed only
+  // Block ADMIN self-signup - admins are provisioned via seed only
   if (role && role.toUpperCase() === 'ADMIN') {
     return res.status(403).json({ error: 'Cannot self-register as ADMIN. Contact the organizer.' });
   }
@@ -101,7 +101,7 @@ router.post('/register', authLimiter, async (req, res) => {
   }
 });
 
-// ─── POST /api/auth/admin/create-user ───────────────────────────────────────
+// POST /api/auth/admin/create-user
 // Admin-only. Creates ADMIN or STUDENT accounts.
 router.post('/admin/create-user', authLimiter, authenticateJWT, requireAdmin, async (req: AuthRequest, res) => {
   const { username, password, role } = req.body || {};
