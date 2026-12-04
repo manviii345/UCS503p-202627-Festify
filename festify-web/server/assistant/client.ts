@@ -38,9 +38,7 @@ export interface LLMClient {
   }): Promise<LLMResponse>;
 }
 
-/**
- * Production Anthropic Client wrapping @anthropic-ai/sdk
- */
+// Production Anthropic Client wrapping @anthropic-ai/sdk
 export class AnthropicLLMClient implements LLMClient {
   private client: Anthropic;
   private model: string;
@@ -99,11 +97,7 @@ export class AnthropicLLMClient implements LLMClient {
   }
 }
 
-/**
- * Gemini client (Google Generative Language REST API, no extra dependency).
- * Tool results from the orchestrator arrive as tool_result blocks; they are flattened to text
- * so the conversation stays valid without needing matching functionCall parts.
- */
+// Gemini client (Google Generative Language REST API, no extra dependency).
 function cleanSchema(schema: any): any {
   if (Array.isArray(schema)) return schema.map(cleanSchema);
   if (schema && typeof schema === 'object') {
@@ -203,9 +197,7 @@ export class GeminiLLMClient implements LLMClient {
   }
 }
 
-/**
- * Deterministic Mock LLM Client for testing, CI, and offline evaluation
- */
+// Deterministic Mock LLM Client for testing, CI, and offline evaluation
 export class MockLLMClient implements LLMClient {
   private handlers: Array<
     (params: { systemPrompt: string; messages: LLMMessage[]; tools?: LLMToolDefinition[] }) =>
@@ -274,7 +266,7 @@ export class MockLLMClient implements LLMClient {
         : JSON.stringify(lastMsg?.content || '');
 
     // Intent routing for mock testing
-    // 1. ADMIN: list_registrations_for_event (check before generic stats)
+    // ADMIN: list_registrations_for_event (check before generic stats)
     if (
       availableToolNames.includes('list_registrations_for_event') &&
       /list registrations|who registered/i.test(textContent)
@@ -293,7 +285,7 @@ export class MockLLMClient implements LLMClient {
       };
     }
 
-    // 2. ADMIN: draft_announcement (check before generic draft)
+    // ADMIN: draft_announcement (check before generic draft)
     if (
       availableToolNames.includes('draft_announcement') &&
       /announcement|notification|broadcast|urgent/i.test(textContent)
@@ -311,7 +303,7 @@ export class MockLLMClient implements LLMClient {
       };
     }
 
-    // 3. ADMIN: draft_event_description
+    // ADMIN: draft_event_description
     if (
       availableToolNames.includes('draft_event_description') &&
       /draft|generate event|create event|event details/i.test(textContent)
@@ -329,7 +321,7 @@ export class MockLLMClient implements LLMClient {
       };
     }
 
-    // 4. ADMIN: get_my_events_stats
+    // ADMIN: get_my_events_stats
     if (
       availableToolNames.includes('get_my_events_stats') &&
       /stats|registrations|attendance|how many|fill rate|checked in|overview/i.test(textContent)
@@ -348,7 +340,7 @@ export class MockLLMClient implements LLMClient {
       };
     }
 
-    // 5. STUDENT: plan_my_day (check before generic passes/registrations)
+    // STUDENT: plan_my_day (check before generic passes/registrations)
     if (
       availableToolNames.includes('plan_my_day') &&
       /plan|itinerary|schedule|sessions can I attend|conflict-free/i.test(textContent)
@@ -366,7 +358,7 @@ export class MockLLMClient implements LLMClient {
       };
     }
 
-    // 6. STUDENT: locate_zone
+    // STUDENT: locate_zone
     if (
       availableToolNames.includes('locate_zone') &&
       /where is|locate|venue|stage|zone/i.test(textContent)
@@ -386,7 +378,7 @@ export class MockLLMClient implements LLMClient {
       };
     }
 
-    // 7. STUDENT: get_my_registrations
+    // STUDENT: get_my_registrations
     if (
       availableToolNames.includes('get_my_registrations') &&
       /pass|ticket|registered|my registrations|check-in status/i.test(textContent)
@@ -404,7 +396,7 @@ export class MockLLMClient implements LLMClient {
       };
     }
 
-    // 8. STUDENT: search_events
+    // STUDENT: search_events
     if (
       availableToolNames.includes('search_events') &&
       /search|find|looking for|hackathon/i.test(textContent)
@@ -423,7 +415,7 @@ export class MockLLMClient implements LLMClient {
       };
     }
 
-    // 9. STUDENT: list_events
+    // STUDENT: list_events
     if (
       availableToolNames.includes('list_events') &&
       /events|what's on|show events|upcoming|workshops|seats/i.test(textContent)
@@ -452,7 +444,7 @@ export class MockLLMClient implements LLMClient {
 
 let activeClient: LLMClient | null = null;
 
-/** Wraps a real LLM client: on any API error, answer with the deterministic mock instead of failing. */
+// Wraps a real LLM client: on any API error, answer with the deterministic mock instead of failing.
 class FallbackLLMClient implements LLMClient {
   private mock = new MockLLMClient();
   constructor(private primary: LLMClient) {}

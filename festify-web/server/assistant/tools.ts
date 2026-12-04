@@ -8,9 +8,7 @@ export interface ToolContext {
   prisma: PrismaClient;
 }
 
-// ----------------------------------------------------
 // Tool Definitions (Role-Scoped Schemas)
-// ----------------------------------------------------
 
 export const STUDENT_TOOL_DEFINITIONS: LLMToolDefinition[] = [
   {
@@ -174,9 +172,7 @@ export function sanitizeOrganizerText(text: string): string {
   return `<user_content>\n${text.replace(/<\/?user_content>/gi, '')}\n</user_content>`;
 }
 
-// ----------------------------------------------------
 // Tool Executors (Strict Server-Side Tenant Context)
-// ----------------------------------------------------
 
 export async function executeTool(
   toolName: string,
@@ -194,9 +190,7 @@ export async function executeTool(
   }
 
   switch (toolName) {
-    // ------------------------------------------------
     // STUDENT TOOLS
-    // ------------------------------------------------
     case 'list_events': {
       const whereClause: any = {};
       if (festId) {
@@ -371,13 +365,13 @@ export async function executeTool(
     }
 
     case 'plan_my_day': {
-      // 1. Fetch user's registered events
+      // Fetch user's registered events
       const registered = await prisma.registration.findMany({
         where: { userId, status: { not: 'CANCELLED' } },
         include: { event: { include: { zone: true } } },
       });
 
-      // 2. Fetch other upcoming events with remaining seats
+      // Fetch other upcoming events with remaining seats
       const otherEvents = await prisma.event.findMany({
         where: {
           festId: festId || undefined,
@@ -444,9 +438,7 @@ export async function executeTool(
       };
     }
 
-    // ------------------------------------------------
     // ADMIN TOOLS
-    // ------------------------------------------------
     case 'get_my_events_stats': {
       if (args.eventId) {
         const event = await prisma.event.findUnique({
