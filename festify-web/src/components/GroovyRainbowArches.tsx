@@ -4,12 +4,7 @@ interface RainbowProps {
   isAnimatingIn?: boolean;
 }
 
-/*
-  Each arch is ONE motion.g scaled from its corner anchor. Individual bands only
-  stagger their opacity so they peel out from outermost to innermost, while position
-  and scale stay locked to the parent group — preventing browser-specific SVG
-  transform-origin glitches that occur when animating individual paths.
-*/
+// Each arch is ONE motion.g scaled from its corner anchor. Individual bands only
 
 const GROUP_SPRING = {
   type: 'spring' as const,
@@ -22,7 +17,7 @@ const bandVariants = (delay: number) => ({
   visible: { opacity: 1, transition: { duration: 0.18, delay } },
 });
 
-// Left arch — grows from bottom-left corner
+// Left arch - grows from bottom-left corner
 export function LeftRainbowArch({ isAnimatingIn = true }: RainbowProps) {
   return (
     <div
@@ -72,7 +67,7 @@ export function LeftRainbowArch({ isAnimatingIn = true }: RainbowProps) {
   );
 }
 
-// Right arch — grows from top-right corner
+// Right arch - grows from top-right corner
 export function RightRainbowArch({ isAnimatingIn = true }: RainbowProps) {
   return (
     <div

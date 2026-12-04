@@ -51,7 +51,7 @@ export default function LoginModal({ isOpen, initialMode = 'login', onClose, onS
         throw new Error(data.error || 'Login failed');
       }
 
-      // Save token — canonical key is 'festify_token'
+      // Save token - canonical key is 'festify_token'
       localStorage.setItem('festify_token', data.token);
       localStorage.setItem('festify_role', data.role);
 
@@ -97,7 +97,7 @@ export default function LoginModal({ isOpen, initialMode = 'login', onClose, onS
         throw new Error(data.error || 'Signup failed');
       }
 
-      // Save token — canonical key is 'festify_token'
+      // Save token - canonical key is 'festify_token'
       localStorage.setItem('festify_token', data.token);
       localStorage.setItem('festify_role', data.role);
 

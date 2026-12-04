@@ -370,7 +370,7 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
     };
   }, [shareCrowdLocation, festId]);
 
-  // 1. Fetch Venue Zones & Calibration
+  // Fetch Venue Zones & Calibration
   const fetchVenueData = useCallback(() => {
     const targetFestId = festId || 1;
     setLoading(true);
@@ -431,7 +431,7 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
     };
   }, []);
 
-  // 2. Locate API query (throttled to max 1 per 3s unless forced)
+  // Locate API query (throttled to max 1 per 3s unless forced)
   const queryLocateServer = useCallback(
     async (
       coords: { x?: number; y?: number; lat?: number; lng?: number; accuracy?: number },
@@ -485,7 +485,7 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
     [festId, selectedZone]
   );
 
-  // 3. Start / Stop GPS Tracking
+  // Start / Stop GPS Tracking
   const toggleGpsTracking = () => {
     if (isLocating) {
       if (watchIdRef.current !== null) {
@@ -588,7 +588,7 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
     watchIdRef.current = id;
   };
 
-  // 4. Click-to-locate handler for Admin Calibration
+  // Click-to-locate handler for Admin Calibration
   const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
     if (!svgRef.current) return;
     const rect = svgRef.current.getBoundingClientRect();
@@ -611,7 +611,7 @@ export default function VenueMap({ festId, readOnly = false }: VenueMapProps) {
 
   };
 
-  // 5. Save Calibration (Admin - Center or Points)
+  // Save Calibration (Admin - Center or Points)
   const handleSaveCenterCalibration = async () => {
     setCalibratingSaving(true);
     setCalibrationFeedback(null);

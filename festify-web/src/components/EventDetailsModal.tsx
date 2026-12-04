@@ -12,7 +12,7 @@ export default function EventDetailsModal({ event, isOpen, onClose, onRegistered
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Reset status message whenever the event changes — prevents success state
+  // Reset status message whenever the event changes - prevents success state
   // from leaking across different event modals.
   useEffect(() => {
     setStatusMsg(null);
