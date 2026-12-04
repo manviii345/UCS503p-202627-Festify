@@ -1,4 +1,4 @@
-/* Types for the redesigned Festify postal landing page */
+// Types for the redesigned Festify postal landing page
 
 export interface StudentFeature {
   id: number;

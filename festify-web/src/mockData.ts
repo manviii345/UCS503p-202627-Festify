@@ -1,6 +1,6 @@
 import type { StudentFeature, OrganizerFeature, DashboardStat, StatStrip } from './types';
 
-/* ─── Festival config ─── */
+// ─── Festival config ───
 export const FEST_CONFIG = {
   name:      'Festify',
   tagline:   'The all-in-one platform for unforgettable college fests — registrations, schedules, QR gates, and organizer dashboards, all in one ink-stamped package.',
@@ -10,14 +10,14 @@ export const FEST_CONFIG = {
   edition:   '2026 EDITION',
 };
 
-/* ─── Nav links ─── */
+// ─── Nav links ───
 export const NAV_LINKS = [
   { label: 'For Students',    href: '#students'   },
   { label: 'For Organizers',  href: '#organizers' },
   { label: 'Stats',           href: '#stats'      },
 ];
 
-/* ─── Student feature cards ─── */
+// ─── Student feature cards ───
 export const STUDENT_FEATURES: StudentFeature[] = [
   {
     id: 1,
@@ -66,7 +66,7 @@ export const STUDENT_FEATURES: StudentFeature[] = [
   },
 ];
 
-/* ─── Organizer feature cards ─── */
+// ─── Organizer feature cards ───
 export const ORGANIZER_FEATURES: OrganizerFeature[] = [
   {
     id: 1,
@@ -124,14 +124,14 @@ export const ORGANIZER_FEATURES: OrganizerFeature[] = [
   },
 ];
 
-/* ─── Dashboard mock stats ─── */
+// ─── Dashboard mock stats ───
 export const DASHBOARD_STATS: DashboardStat[] = [
   { label: 'Registrations', value: '4,821', subtext: '+128 today' },
   { label: 'Live Check-ins', value: '1,039', subtext: 'Gate A: 412 · Gate B: 627' },
   { label: 'Active Events', value: '7 / 24', subtext: '3 starting next hour' },
 ];
 
-/* ─── Stats strip ─── */
+// ─── Stats strip ───
 export const STATS: StatStrip[] = [
   { value: 5000,  suffix: '+',  label: 'Registrations', duration: 2000 },
   { value: 24,    suffix: '',   label: 'Events',         duration: 1000 },
