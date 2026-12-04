@@ -9,7 +9,7 @@ export interface EventInput {
 
 export const MAX_CAPACITY = 100000;
 
-/** "14:30", "2:30 PM", "02:30 pm" -> minutes since midnight, or null if invalid. */
+// "14:30", "2:30 PM", "02:30 pm" -> minutes since midnight, or null if invalid.
 export function parseTimeToMinutes(value: any): number | null {
   if (typeof value !== 'string') return null;
   const m = value.trim().match(/^(\d{1,2}):(\d{2})(?:\s*([AaPp][Mm]))?$/);
@@ -28,7 +28,7 @@ export function parseTimeToMinutes(value: any): number | null {
   return h * 60 + min;
 }
 
-/** "YYYY-MM-DD" real calendar date -> UTC ms, or null. */
+// "YYYY-MM-DD" real calendar date -> UTC ms, or null.
 export function parseDate(value: any): number | null {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const [y, mo, d] = value.split('-').map(Number);
@@ -48,11 +48,7 @@ const LIMITS: Record<string, number> = {
   rules: 2000, prizes: 500, contact: 200, image: 500,
 };
 
-/**
- * Validates an event payload. `full` = create (all required fields must be present);
- * for updates pass full=false and `existing` so cross-field checks use merged values.
- * Returns { error } or { data } (trimmed, whitelisted fields only).
- */
+// Validates an event payload. `full` = create (all required fields must be present);
 export function validateEvent(
   input: EventInput,
   opts: { full: boolean; existing?: Record<string, any> } = { full: true }

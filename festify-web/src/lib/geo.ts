@@ -1,7 +1,4 @@
-/**
- * Client-side Geo utilities for Festify Venue Map.
- * Provides client-side GPS projection, smoothing filter, and distance calculations.
- */
+// Client-side Geo utilities for Festify Venue Map.
 
 export interface ControlPoint {
   lat: number;
@@ -173,10 +170,7 @@ export function computeCenterCalibration(params: CenterCalibrationParams): Affin
   };
 }
 
-/**
- * Moving Average (SMA) filter to smooth GPS jitter in plan coordinates.
- * Filters readings with accuracy > maxAccuracyMeters (default 50m) and suppresses unnatural teleport jumps.
- */
+// Moving Average (SMA) filter to smooth GPS jitter in plan coordinates.
 export class GpsPositionSmoother {
   private history: { x: number; y: number; time: number }[] = [];
   private windowSize: number;
