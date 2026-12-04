@@ -4,17 +4,17 @@ import bcrypt from 'bcryptjs'
 const prisma = new PrismaClient()
 const SALT_ROUNDS = 12
 
-// ─── Venue Layout ────────────────────────────────────────────────────────────
+// Venue Layout
 // Coordinate space: 1000 × 700 px (SVG units), representing an IIT-style campus.
 //
 // Legend:
-//  Gates  — at the campus perimeter edges
-//  Stages — upper half (Amphitheatre open-air, Indoor Auditorium)
-//  Food   — centre rows (Food Court A, B, Street Food Alley)
-//  Landmarks — Registration, First Aid, Restrooms, Parking, Info Booth
+// Gates - at the campus perimeter edges
+// Stages - upper half (Amphitheatre open-air, Indoor Auditorium)
+// Food - centre rows (Food Court A, B, Street Food Alley)
+// Landmarks - Registration, First Aid, Restrooms, Parking, Info Booth
 
 const VENUE_ZONES = [
-  // ── GATES (entry/exit points) ──────────────────────────────────────────
+  // GATES (entry/exit points)
   {
     name: 'North Gate (Main Entry)',
     type: 'zone',
@@ -43,7 +43,7 @@ const VENUE_ZONES = [
     coordinates: [[920, 280], [995, 280], [995, 420], [920, 420]],
   },
 
-  // ── STAGES (performance zones) ─────────────────────────────────────────
+  // STAGES (performance zones)
   {
     name: 'Open Air Amphitheatre',
     type: 'zone',
@@ -63,7 +63,7 @@ const VENUE_ZONES = [
     coordinates: [[540, 90], [880, 90], [880, 260], [540, 260]],
   },
 
-  // ── FOOD COURTS ────────────────────────────────────────────────────────
+  // FOOD COURTS
   {
     name: 'Food Court A',
     type: 'zone',
@@ -92,7 +92,7 @@ const VENUE_ZONES = [
     coordinates: [[620, 290], [880, 290], [880, 440], [620, 440]],
   },
 
-  // ── PARKING ────────────────────────────────────────────────────────────
+  // PARKING
   {
     name: 'Parking Lot',
     type: 'zone',
@@ -103,7 +103,7 @@ const VENUE_ZONES = [
     coordinates: [[700, 470], [920, 470], [920, 620], [700, 620]],
   },
 
-  // ── LANDMARKS (point markers) ──────────────────────────────────────────
+  // LANDMARKS (point markers)
   {
     name: 'Registration Desk',
     type: 'landmark',
@@ -152,7 +152,7 @@ const VENUE_ZONES = [
 ]
 
 async function main() {
-  // ── Users ───────────────────────────────────────────────────────────────
+  // Users
   const adminHashedPassword = await bcrypt.hash('password', SALT_ROUNDS)
   const admin = await prisma.user.upsert({
     where: { username: 'admin' },
@@ -177,7 +177,7 @@ async function main() {
   })
   console.log('Created/Updated Student:', student.username)
 
-  // ── Fest Entity ─────────────────────────────────────────────────────────
+  // Fest Entity
   const fest = await prisma.fest.upsert({
     where: { id: 1 },
     update: {
@@ -198,7 +198,7 @@ async function main() {
   });
   console.log('Created/Updated Fest Entity:', fest);
 
-  // ── Events ──────────────────────────────────────────────────────────────
+  // Events
   const event1 = await prisma.event.create({
     data: {
       name: 'Hacklipse 2026',
@@ -236,7 +236,7 @@ async function main() {
   })
   console.log('Seeded Events:', event1.name, event2.name)
 
-  // ── Venue Zones ────────────────────────────────────────────────────────
+  // Venue Zones
   await prisma.venueZone.deleteMany({ where: { festId: fest.id } })
 
   for (const zone of VENUE_ZONES) {

@@ -1,15 +1,4 @@
-/**
- * prisma/rehash.ts — One-shot password re-hash migration
- *
- * Run this ONCE after deploying the bcrypt update to re-hash any users whose
- * passwords are still stored as plaintext (i.e. seeded before hashing was added).
- *
- * Detection: bcrypt hashes always start with "$2b$" or "$2a$".
- * Any password that does NOT start with "$2" is treated as plaintext and re-hashed.
- *
- * Usage:
- *   npx tsx prisma/rehash.ts
- */
+// prisma/rehash.ts - One-shot password re-hash migration
 
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
@@ -24,7 +13,7 @@ async function rehash() {
   let alreadyHashed = 0;
 
   for (const user of users) {
-    // bcrypt hashes start with $2b$ or $2a$ — skip if already hashed
+    // bcrypt hashes start with $2b$ or $2a$ - skip if already hashed
     if (user.password.startsWith('$2')) {
       alreadyHashed++;
       continue;
