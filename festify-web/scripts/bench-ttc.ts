@@ -36,7 +36,7 @@ async function runBenchmark() {
 
   console.log(`\n⚡ Starting Time-to-Check-In (TTC) Benchmark over 100 runs...`);
 
-  // 1. Setup Admin & Benchmark Event
+  // Setup Admin & Benchmark Event
   const suffix = Date.now();
   const admin = await prisma.user.upsert({
     where: { username: `bench_admin_${suffix}` },
@@ -60,7 +60,7 @@ async function runBenchmark() {
     },
   });
 
-  // 2. Pre-create 100 Distinct Student Users & Registrations
+  // Pre-create 100 Distinct Student Users & Registrations
   const NUM_RUNS = 100;
   const qrTokens: string[] = [];
 
@@ -95,7 +95,7 @@ async function runBenchmark() {
     qrTokens.push(token);
   }
 
-  // 3. Connect Admin Socket Client to fest room
+  // Connect Admin Socket Client to fest room
   const socket = ClientIO(wsUrl, {
     auth: { token: adminToken },
     transports: ['websocket'],
@@ -109,7 +109,7 @@ async function runBenchmark() {
 
   const latencies: number[] = [];
 
-  // 4. Run 100 Check-In Benchmarks
+  // Run 100 Check-In Benchmarks
   for (let i = 0; i < NUM_RUNS; i++) {
     const token = qrTokens[i];
 
@@ -152,7 +152,7 @@ async function runBenchmark() {
   await prisma.user.deleteMany({ where: { username: `bench_admin_${suffix}` } });
   await prisma.$disconnect();
 
-  // 5. Calculate Metrics
+  // Calculate Metrics
   latencies.sort((a, b) => a - b);
   const median = latencies[Math.floor(NUM_RUNS * 0.5)];
   const p95 = latencies[Math.floor(NUM_RUNS * 0.95)];
